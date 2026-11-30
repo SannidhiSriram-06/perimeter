@@ -1,0 +1,3 @@
+# Copy to terraform.tfvars (git-ignored here) and edit.
+admin_cidrs        = ["203.0.113.7/32"] # your public address followed by /32
+budget_alert_email = "you@example.com"
