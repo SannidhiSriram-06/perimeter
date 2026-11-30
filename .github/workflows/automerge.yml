@@ -1,7 +1,8 @@
 name: Auto-merge
 
-# Turns on auto-merge for every pull request into main. GitHub then merges it (squash) as soon as
-# the required review and checks are satisfied, so nobody has to press the button.
+# Turns on auto-merge for every pull request into main. GitHub then merges it as soon as the required review and
+# checks are satisfied, so nobody has to press the button. Teammates' pull requests get a merge commit, which keeps
+# each of their commits on main; the lead's pull requests are squashed into one.
 on:
   pull_request:
     branches: [main]
@@ -18,8 +19,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Enable squash auto-merge
+      - name: Enable auto-merge
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge --auto --squash "$PR_URL"
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          method=--merge
+          if [ "$PR_AUTHOR" = "SannidhiSriram-06" ]; then method=--squash; fi
+          gh pr merge --auto "$method" "$PR_URL"
