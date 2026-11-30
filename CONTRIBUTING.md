@@ -12,18 +12,16 @@ You need a short-lived branch to open a pull request. Create it from `main`, pus
 
 1. Pull the latest `main` and create a branch from it (for example `feat/router-scoring`).
 2. Make your change locally and run the tests for the area you touched.
-3. Push the branch and open a pull request into `main`. CODEOWNERS requests the owner of each area you touched. Auto-merge is switched on for you.
+3. When the task is finished, push the branch and open a pull request into `main`. The lead is requested as reviewer and auto-merge is switched on for you.
 4. CI runs on the pull request. Fix anything red by pushing to the same branch.
-5. Once the pull request has one approval and all required checks are green, GitHub squash-merges it.
+5. Once the lead has approved and all required checks are green, GitHub merges it. Teammates' pull requests get a merge commit that keeps every commit; the lead's are squashed.
 6. After the merge, CI runs again on `main` and adds an integration job that starts the full stack (Postgres, engine, BFF), sends an alert and checks the stored incident. If it fails, fixing it is the next priority.
 
 ## Who approves
 
-- **Teammates:** every pull request needs one approval from someone other than its author. In practice the lead (@SannidhiSriram-06) approves, and aims to do so within 15 minutes of a request. Ping the lead in the group chat when you open a PR.
-- **The lead:** the lead's own pull requests can be merged by the lead once the required checks pass.
+- **Teammates:** only the lead (@SannidhiSriram-06) approves, and aims to do so within 15 minutes of a request. Ping the lead in the group chat when you open a PR. Do not approve or merge pull requests yourself.
+- **The lead:** the lead's own pull requests are squash-merged by the lead once the required checks pass.
 - **Checks are not optional for anyone.** Nobody merges with a failing required check, the lead included.
-- Pull requests that touch infra, CI, AI or IAM always get the lead's review, whoever wrote them.
-
 Required checks must pass before merge: correlation engine tests, BFF build, dashboard tests, test-services tests, docker-compose validation, lint, Docker image builds, and the Python and npm security audits.
 
 Other automated checks run on every pull request and weekly:
@@ -51,7 +49,13 @@ Common types: `feat`, `fix`, `ci`, `docs`, `chore`, `test`, `refactor`.
 
 ## Ownership
 
-Areas and owners are listed in [.github/CODEOWNERS](.github/CODEOWNERS).
+| Area | Person |
+| :--- | :--- |
+| Cloud, infra, CI, AI, dashboard | @SannidhiSriram-06 |
+| Data and databases | @DavidParantha |
+| Backend and IAM | @JyothiSwaroop005 |
+| On-call router and bot | @VivekSana |
+| Testing and evaluation | @GouthammLahar |
 
 ## Running things locally
 
