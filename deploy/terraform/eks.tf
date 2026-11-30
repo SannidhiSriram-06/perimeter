@@ -46,7 +46,7 @@ resource "aws_iam_role_policy_attachment" "node" {
 # Created before the cluster so EKS writes into a group that expires and that destroy removes.
 resource "aws_cloudwatch_log_group" "eks" {
   name              = "/aws/eks/${var.name}/cluster"
-  retention_in_days = 7
+  retention_in_days = 14
 }
 
 resource "aws_eks_cluster" "main" {
