@@ -1,0 +1,21 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: perimeter-test-service-alerts
+  namespace: perimeter
+  labels:
+    release: perimeter-monitoring
+    perimeter.io/environment: controlled-test
+spec:
+  groups:
+    - name: perimeter.test-services.rules
+      rules:
+        - alert: TestServiceDown
+          expr: up{namespace="perimeter-test",service!=""} == 0
+          for: 30s
+          labels:
+            severity: critical
+            service: "{{ $labels.service }}"
+          annotations:
+            summary: "Test service {{ $labels.service }} is down"
+            description: "Scrape target for {{ $labels.service }} in perimeter-test has been unreachable for 30s."
