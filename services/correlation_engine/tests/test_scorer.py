@@ -299,3 +299,52 @@ class TestLLMScorer(unittest.TestCase):
         self.assertEqual(result["predicted_service"], "checkout-service")
         self.assertEqual(result["expected_service"], "payment-gateway")
 
+    def test_score_claims_counts_verified_and_flagged(self) -> None:
+        from evaluation.benchmark.llm_scorer import score_claims
+
+        validation = {
+            "ok": False,
+            "claims": [
+                {"id": "c1", "supported": True, "reasons": [], "rendered_text": "edge a->b"},
+                {"id": "c2", "supported": True, "reasons": [], "rendered_text": "latency 50ms"},
+                {
+                    "id": "c3",
+                    "supported": False,
+                    "reasons": ["no evidence cited"],
+                    "rendered_text": "unverified",
+                },
+            ],
+            "issues": [],
+            "timeline_warnings": [],
+        }
+        result = score_claims(validation)
+        self.assertEqual(result["total_claims"], 3)
+        self.assertEqual(result["verified_claims"], 2)
+        self.assertEqual(result["flagged_claims"], 1)
+        self.assertAlmostEqual(result["verification_rate"], 2 / 3, places=4)
+        self.assertFalse(result["validation_ok"])
+
+    def test_score_llm_draft_combines_root_cause_and_claims(self) -> None:
+        from evaluation.benchmark.llm_scorer import score_llm_draft
+
+        draft = {
+            "hypothesis": {
+                "root_cause_service": "bank-network",
+                "cascade_path": ["bank-network", "payment-gateway"],
+                "summary": "Bank latency.",
+                "confidence": "high",
+            }
+        }
+        validation = {
+            "ok": True,
+            "claims": [
+                {"id": "c1", "supported": True, "reasons": [], "rendered_text": "latency 500ms"}
+            ],
+        }
+        result = score_llm_draft(draft, validation, "bank-network")
+        self.assertTrue(result["root_cause_hit"])
+        self.assertEqual(result["verified_claims"], 1)
+        self.assertEqual(result["flagged_claims"], 0)
+        self.assertTrue(result["validation_ok"])
+
+

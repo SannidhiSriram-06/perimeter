@@ -44,3 +44,42 @@ def score_root_cause(
         "expected_service": expected,
         "confidence": str(confidence) if confidence is not None else None,
     }
+
+
+def score_claims(validation: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Count verified (supported) and flagged (unsupported) claims in a validation result."""
+    if not validation or not isinstance(validation, Mapping):
+        return {
+            "total_claims": 0,
+            "verified_claims": 0,
+            "flagged_claims": 0,
+            "verification_rate": 0.0,
+            "validation_ok": False,
+        }
+
+    raw_claims = validation.get("claims")
+    claims = raw_claims if isinstance(raw_claims, list) else []
+
+    verified = sum(1 for c in claims if isinstance(c, Mapping) and c.get("supported") is True)
+    total = len(claims)
+    flagged = total - verified
+    rate = round(verified / total, 4) if total > 0 else 0.0
+
+    return {
+        "total_claims": total,
+        "verified_claims": verified,
+        "flagged_claims": flagged,
+        "verification_rate": rate,
+        "validation_ok": bool(validation.get("ok", flagged == 0 and total > 0)),
+    }
+
+
+def score_llm_draft(
+    draft: Mapping[str, Any] | None,
+    validation: Mapping[str, Any] | None,
+    target_service: str,
+) -> dict[str, Any]:
+    """Return combined root-cause accuracy and claim verification metrics for an LLM draft."""
+    rc = score_root_cause(draft, target_service)
+    claims = score_claims(validation)
+    return {**rc, **claims}
