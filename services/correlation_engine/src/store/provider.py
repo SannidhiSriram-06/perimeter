@@ -7,6 +7,7 @@ import os
 from typing import Any, NamedTuple
 
 from .base import EventRecord, EventStore
+from .dynamo import DynamoEventStore
 from .in_memory import InMemoryEventStore
 from .mongo import MongoEventStore
 
@@ -40,7 +41,8 @@ def get_store() -> EventStore:
         mongo_uri = os.getenv("MONGO_URI")
         _cached_store = MongoEventStore(uri=mongo_uri) if mongo_uri else MongoEventStore()
     elif backend == "dynamodb":
-        raise NotImplementedError("DynamoDB event store is not yet implemented")
+        table_name = os.getenv("PERIMETER_DYNAMO_TABLE", "perimeter-events")
+        _cached_store = DynamoEventStore(table_name=table_name)
     else:
         raise ValueError(
             f"Unsupported PERIMETER_EVENT_STORE={backend!r}; expected 'memory', 'mongo', or 'dynamodb'"

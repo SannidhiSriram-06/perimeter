@@ -286,3 +286,21 @@ def test_dynamo_fetch_window_and_by_incident_with_pagination() -> None:
     assert len(inc_events) == 1
     assert inc_events[0].incident_ids == ["inc-9"]
     stubber.assert_no_pending_responses()
+
+
+def test_provider_selects_dynamo_store_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.store.dynamo import DynamoEventStore
+    from src.store.provider import get_store, reset_store_cache
+
+    reset_store_cache()
+    monkeypatch.setenv("PERIMETER_EVENT_STORE", "dynamodb")
+    monkeypatch.setenv("PERIMETER_DYNAMO_TABLE", "custom-perimeter-events")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+
+    store = get_store()
+    try:
+        assert isinstance(store, DynamoEventStore)
+        assert store.table_name == "custom-perimeter-events"
+        assert get_store() is store
+    finally:
+        reset_store_cache()
