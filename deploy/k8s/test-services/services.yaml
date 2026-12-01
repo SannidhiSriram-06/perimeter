@@ -15,6 +15,10 @@ spec:
       app: frontend-proxy
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
       labels:
         app: frontend-proxy
         perimeter.io/environment: controlled-test
@@ -46,6 +50,8 @@ spec:
               value: http://checkout-service.perimeter-test.svc.cluster.local:8080/checkout
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: http://perimeter-otel-collector-opentelemetry-collector.perimeter.svc.cluster.local:4318/v1/traces
+            - name: OTEL_EXPORTER_OTLP_LOGS_ENDPOINT
+              value: http://perimeter-otel-collector-opentelemetry-collector.perimeter.svc.cluster.local:4318/v1/logs
           resources:
             requests:
               cpu: 50m
@@ -100,6 +106,10 @@ spec:
       app: checkout-service
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
       labels:
         app: checkout-service
         perimeter.io/environment: controlled-test
@@ -133,6 +143,8 @@ spec:
               value: http://inventory-service.perimeter-test.svc.cluster.local:8080/reserve
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: http://perimeter-otel-collector-opentelemetry-collector.perimeter.svc.cluster.local:4318/v1/traces
+            - name: OTEL_EXPORTER_OTLP_LOGS_ENDPOINT
+              value: http://perimeter-otel-collector-opentelemetry-collector.perimeter.svc.cluster.local:4318/v1/logs
           resources:
             requests:
               cpu: 50m
@@ -187,6 +199,10 @@ spec:
       app: payment-gateway
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
       labels:
         app: payment-gateway
         perimeter.io/environment: controlled-test
@@ -218,6 +234,8 @@ spec:
               value: http://bank-network.perimeter-test.svc.cluster.local:8080/authorize
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: http://perimeter-otel-collector-opentelemetry-collector.perimeter.svc.cluster.local:4318/v1/traces
+            - name: OTEL_EXPORTER_OTLP_LOGS_ENDPOINT
+              value: http://perimeter-otel-collector-opentelemetry-collector.perimeter.svc.cluster.local:4318/v1/logs
           resources:
             requests:
               cpu: 50m
@@ -272,6 +290,10 @@ spec:
       app: bank-network
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
       labels:
         app: bank-network
         perimeter.io/environment: controlled-test
@@ -301,6 +323,8 @@ spec:
               value: bank-network
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: http://perimeter-otel-collector-opentelemetry-collector.perimeter.svc.cluster.local:4318/v1/traces
+            - name: OTEL_EXPORTER_OTLP_LOGS_ENDPOINT
+              value: http://perimeter-otel-collector-opentelemetry-collector.perimeter.svc.cluster.local:4318/v1/logs
           resources:
             requests:
               cpu: 50m
@@ -355,6 +379,10 @@ spec:
       app: inventory-service
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
       labels:
         app: inventory-service
         perimeter.io/environment: controlled-test
@@ -384,6 +412,8 @@ spec:
               value: inventory-service
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: http://perimeter-otel-collector-opentelemetry-collector.perimeter.svc.cluster.local:4318/v1/traces
+            - name: OTEL_EXPORTER_OTLP_LOGS_ENDPOINT
+              value: http://perimeter-otel-collector-opentelemetry-collector.perimeter.svc.cluster.local:4318/v1/logs
           resources:
             requests:
               cpu: 50m
@@ -438,6 +468,10 @@ spec:
       app: recommendation-engine
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
       labels:
         app: recommendation-engine
         perimeter.io/environment: controlled-test
@@ -469,6 +503,8 @@ spec:
               value: "503"
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: http://perimeter-otel-collector-opentelemetry-collector.perimeter.svc.cluster.local:4318/v1/traces
+            - name: OTEL_EXPORTER_OTLP_LOGS_ENDPOINT
+              value: http://perimeter-otel-collector-opentelemetry-collector.perimeter.svc.cluster.local:4318/v1/logs
           resources:
             requests:
               cpu: 50m
