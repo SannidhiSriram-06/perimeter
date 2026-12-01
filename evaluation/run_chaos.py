@@ -380,10 +380,10 @@ def run_single_scenario(
                 max_depth=max_depth,
                 correlation_url=correlation_url,
             )
-            if telemetry_source == "mock":
+            if telemetry_source != "live":
                 raise RuntimeError(
-                    "Refusing to report live accuracy from mock telemetry "
-                    "(telemetry_source='mock'). Ensure live telemetry ingest is enabled."
+                    "Refusing to report live accuracy unless telemetry_source=='live' "
+                    f"(got {telemetry_source!r}). Ensure live telemetry ingest is enabled."
                 )
         else:
             found_services, fault_applied_at = _run_dry_run_injection(

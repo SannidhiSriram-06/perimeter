@@ -348,6 +348,40 @@ class TestChaosHarness(unittest.TestCase):
         self.assertEqual(res["telemetry_source"], "live")
         self.assertTrue(res["passed"])
 
+    @patch("evaluation.run_chaos.delete_chaos_manifest")
+    @patch("evaluation.run_chaos.apply_chaos_manifest")
+    @patch("evaluation.run_chaos.check_kubectl_available", return_value=True)
+    def test_live_mode_refuses_missing_telemetry_source(
+        self,
+        _mock_kubectl: MagicMock,
+        _mock_apply: MagicMock,
+        mock_delete: MagicMock,
+    ) -> None:
+        """Live mode must refuse to report accuracy when telemetry_source is missing ('unknown')."""
+        sc = {
+            "scenario_id": "test-refuse-unknown",
+            "origin_service": "payment-gateway",
+            "direction": "both",
+            "expected_services": ["payment-gateway"],
+        }
+        manifest = REPO_ROOT / "evaluation" / "chaos" / "01-pod-kill-payment-gateway.yaml"
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = b'{"impacted_services": ["payment-gateway"]}'
+        mock_resp.__enter__ = lambda s: s
+        mock_resp.__exit__ = lambda *args: None
+
+        with (
+            patch("urllib.request.urlopen", return_value=mock_resp),
+            self.assertRaises(RuntimeError),
+        ):
+            run_single_scenario(
+                scenario=sc,
+                manifest_path=manifest,
+                dry_run=False,
+                wait_seconds=0,
+            )
+        mock_delete.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

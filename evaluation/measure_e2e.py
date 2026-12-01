@@ -54,7 +54,38 @@ def compute_e2e_seconds(fired_at: str, drafted_at: str) -> float:
     """Compute elapsed seconds between alert fire timestamp and draft completion timestamp."""
     start = parse_iso_timestamp(fired_at)
     end = parse_iso_timestamp(drafted_at)
-    return round(max(0.0, (end - start).total_seconds()), 4)
+    delta = (end - start).total_seconds()
+    if delta < 0:
+        raise ValueError(
+            f"Negative e2e duration ({delta}s): drafted_at ({drafted_at}) is before "
+            f"fired_at ({fired_at})."
+        )
+    return round(delta, 4)
+
+
+def _unwrap_stored_draft(
+    raw_draft: Any,
+    fallback_validation: Any = None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Parse BFF-stored `root_cause_draft` (TEXT JSON string or dict) into (draft, validation)."""
+    if raw_draft is None:
+        return None, fallback_validation if isinstance(fallback_validation, dict) else None
+
+    parsed = json.loads(raw_draft) if isinstance(raw_draft, str) else raw_draft
+    if not isinstance(parsed, dict):
+        return None, fallback_validation if isinstance(fallback_validation, dict) else None
+
+    if "draft" in parsed or "validation" in parsed:
+        draft = parsed.get("draft")
+        validation = parsed.get("validation")
+        return (
+            draft if isinstance(draft, dict) else None,
+            validation
+            if isinstance(validation, dict)
+            else (fallback_validation if isinstance(fallback_validation, dict) else None),
+        )
+
+    return parsed, fallback_validation if isinstance(fallback_validation, dict) else None
 
 
 def fetch_incident_timing(
@@ -63,6 +94,8 @@ def fetch_incident_timing(
     token: str,
     timeout_seconds: float = 60.0,
     poll_interval: float = 1.0,
+    fired_at: str | None = None,
+    target_service: str | None = None,
 ) -> dict[str, Any]:
     """Poll `GET /api/v1/incidents/:id` until `drafted_at` is set and return timing metrics."""
     url = validate_bff_target(bff_url, incident_id)
@@ -85,17 +118,35 @@ def fetch_incident_timing(
             raise TypeError(f"Unexpected BFF response for incident {incident_id}: {payload}")
 
         drafted_at = incident.get("drafted_at")
-        fired_at = incident.get("fired_at") or incident.get("created_at")
+        if fired_at:
+            start_ts = fired_at
+            start_time_source = "fired_at_arg"
+        elif incident.get("fired_at"):
+            start_ts = incident["fired_at"]
+            start_time_source = "incident.fired_at"
+        else:
+            start_ts = incident.get("created_at")
+            start_time_source = "incident.created_at"
 
-        if drafted_at and fired_at:
-            return {
+        if drafted_at and start_ts:
+            draft, validation = _unwrap_stored_draft(
+                incident.get("root_cause_draft"),
+                incident.get("validation"),
+            )
+            result: dict[str, Any] = {
                 "incident_id": incident_id,
-                "fired_at": fired_at,
+                "fired_at": start_ts,
+                "start_time_source": start_time_source,
                 "drafted_at": drafted_at,
-                "e2e_seconds": compute_e2e_seconds(fired_at, drafted_at),
-                "root_cause_draft": incident.get("root_cause_draft"),
-                "validation": incident.get("validation"),
+                "e2e_seconds": compute_e2e_seconds(start_ts, drafted_at),
+                "root_cause_draft": draft,
+                "validation": validation,
             }
+            if target_service:
+                from evaluation.benchmark.llm_scorer import score_llm_draft
+
+                result["llm_score"] = score_llm_draft(draft, validation, target_service)
+            return result
 
         if time.monotonic() >= deadline:
             raise TimeoutError(
@@ -110,6 +161,12 @@ def main() -> None:
     parser.add_argument("--incident-id", required=True, help="Incident UUID to measure")
     parser.add_argument("--token", default=os.getenv("BFF_TOKEN", ""), help="Admin JWT token")
     parser.add_argument("--timeout", type=float, default=60.0)
+    parser.add_argument("--fired-at", default=None, help="ISO-8601 alert fire timestamp")
+    parser.add_argument(
+        "--target-service",
+        default=None,
+        help="Optional target service to score root_cause_draft via llm_scorer",
+    )
     args = parser.parse_args()
 
     result = fetch_incident_timing(
@@ -117,6 +174,8 @@ def main() -> None:
         incident_id=args.incident_id,
         token=args.token,
         timeout_seconds=args.timeout,
+        fired_at=args.fired_at,
+        target_service=args.target_service,
     )
     print(json.dumps(result, indent=2))
 

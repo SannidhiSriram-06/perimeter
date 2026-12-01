@@ -347,4 +347,3 @@ class TestLLMScorer(unittest.TestCase):
         self.assertEqual(result["flagged_claims"], 0)
         self.assertTrue(result["validation_ok"])
 
-
