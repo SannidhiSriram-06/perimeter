@@ -231,3 +231,23 @@ def test_configure_logger_exports_otlp_logs_with_service_name():
     assert last_record.resource.attributes["service.name"] == "payment-gateway"
 
 
+def test_metrics_endpoint_exposes_prometheus_counters_and_histogram():
+    """GET /metrics must expose request count, error count, and latency histogram."""
+    client = TestClient(app.app)
+    client.get("/health")
+    client.get("/nonexistent-path")
+
+    resp = client.get("/metrics")
+    assert resp.status_code == 200
+    assert "text/plain" in resp.headers["content-type"]
+    body = resp.text
+
+    assert "http_requests_total{" in body
+    assert "http_request_errors_total{" in body
+    assert "http_request_duration_seconds_bucket{" in body
+    assert 'le="+Inf"' in body
+    assert "http_request_duration_seconds_sum{" in body
+    assert "http_request_duration_seconds_count{" in body
+
+
+

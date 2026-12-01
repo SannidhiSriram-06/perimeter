@@ -12,8 +12,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
 import time
-from typing import Any, Dict, Optional
+from collections import defaultdict
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 from fastapi import FastAPI, Request, Response
@@ -135,6 +137,103 @@ app = FastAPI(
     description="Controlled test microservice for chaos fault injection and trace correlation.",
     version="1.0.0",
 )
+
+# ---------------------------------------------------------------------------
+# Prometheus metrics (request count, errors, latency histogram)
+# ---------------------------------------------------------------------------
+_HISTOGRAM_BUCKETS: Tuple[float, ...] = (
+    0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0,
+)
+_metrics_lock = threading.Lock()
+_request_counts: Dict[Tuple[str, str, int], int] = defaultdict(int)
+_error_counts: Dict[Tuple[str, str, int], int] = defaultdict(int)
+_latency_buckets: Dict[Tuple[str, str], List[int]] = defaultdict(
+    lambda: [0] * (len(_HISTOGRAM_BUCKETS) + 1)
+)
+_latency_sums: Dict[Tuple[str, str], float] = defaultdict(float)
+_latency_counts: Dict[Tuple[str, str], int] = defaultdict(int)
+
+
+@app.middleware("http")
+async def record_prometheus_metrics(request: Request, call_next: Any) -> Response:
+    """Record request count, error count, and latency histogram for Prometheus."""
+    if request.url.path == "/metrics":
+        return await call_next(request)
+
+    start = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        elapsed = time.perf_counter() - start
+        method = request.method
+        path = request.url.path
+        with _metrics_lock:
+            _request_counts[(method, path, status_code)] += 1
+            if status_code >= 400:
+                _error_counts[(method, path, status_code)] += 1
+            key = (method, path)
+            buckets = _latency_buckets[key]
+            for idx, bound in enumerate(_HISTOGRAM_BUCKETS):
+                if elapsed <= bound:
+                    buckets[idx] += 1
+            buckets[-1] += 1  # +Inf
+            _latency_sums[key] += elapsed
+            _latency_counts[key] += 1
+
+
+@app.get("/metrics")
+def prometheus_metrics() -> Response:
+    """Expose Prometheus text-format metrics for scraping."""
+    lines: List[str] = [
+        "# HELP http_requests_total Total HTTP requests processed.",
+        "# TYPE http_requests_total counter",
+    ]
+    with _metrics_lock:
+        for (method, path, status), count in sorted(_request_counts.items()):
+            lines.append(
+                f'http_requests_total{{service="{SERVICE_NAME}",method="{method}",'
+                f'path="{path}",status="{status}"}} {count}'
+            )
+
+        lines.extend([
+            "# HELP http_request_errors_total Total HTTP 4xx/5xx responses.",
+            "# TYPE http_request_errors_total counter",
+        ])
+        for (method, path, status), count in sorted(_error_counts.items()):
+            lines.append(
+                f'http_request_errors_total{{service="{SERVICE_NAME}",method="{method}",'
+                f'path="{path}",status="{status}"}} {count}'
+            )
+
+        lines.extend([
+            "# HELP http_request_duration_seconds HTTP request latency in seconds.",
+            "# TYPE http_request_duration_seconds histogram",
+        ])
+        for (method, path), buckets in sorted(_latency_buckets.items()):
+            base_labels = f'service="{SERVICE_NAME}",method="{method}",path="{path}"'
+            for idx, bound in enumerate(_HISTOGRAM_BUCKETS):
+                lines.append(
+                    f'http_request_duration_seconds_bucket{{{base_labels},le="{bound}"}} '
+                    f"{buckets[idx]}"
+                )
+            lines.append(
+                f'http_request_duration_seconds_bucket{{{base_labels},le="+Inf"}} '
+                f"{buckets[-1]}"
+            )
+            lines.append(
+                f"http_request_duration_seconds_sum{{{base_labels}}} {_latency_sums[(method, path)]:.6f}"
+            )
+            lines.append(
+                f"http_request_duration_seconds_count{{{base_labels}}} {_latency_counts[(method, path)]}"
+            )
+
+    return Response(
+        content="\n".join(lines) + "\n",
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
 
 
 @app.get("/health")
