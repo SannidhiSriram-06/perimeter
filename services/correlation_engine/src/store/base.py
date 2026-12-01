@@ -64,6 +64,14 @@ class EventStore(ABC):
         """Fetch events for services in the trailing time window."""
 
     @abstractmethod
+    def fetch_window(
+        self,
+        window_minutes: int = 15,
+        end_time: datetime | None = None,
+    ) -> list[EventRecord]:
+        """Fetch events across all services in the trailing time window."""
+
+    @abstractmethod
     def fetch_by_incident(self, incident_id: str) -> list[EventRecord]:
         """Fetch events tagged with an incident identifier."""
 

@@ -52,6 +52,16 @@ class MongoEventStore(EventStore):
         documents = self.collection.find(query).sort([("service", 1), ("ts", -1)])
         return [EventRecord.model_validate(self._without_id(doc)) for doc in documents]
 
+    def fetch_window(
+        self,
+        window_minutes: int = 15,
+        end_time: datetime | None = None,
+    ) -> list[EventRecord]:
+        start, end = time_window(window_minutes, end_time)
+        query = {"ts": {"$gte": start, "$lte": end}}
+        documents = self.collection.find(query).sort([("service", 1), ("ts", -1)])
+        return [EventRecord.model_validate(self._without_id(doc)) for doc in documents]
+
     def fetch_by_incident(self, incident_id: str) -> list[EventRecord]:
         query = {"incident_ids": incident_id}
         documents = self.collection.find(query).sort("ts", -1)
