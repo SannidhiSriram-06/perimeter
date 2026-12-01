@@ -3,7 +3,7 @@
 # by running psql inside an ephemeral pod in the EKS cluster.
 #
 # Required environment variables:
-#   PERIMETER_CLOUD_USER_PASSWORD  Password assigned to all seeded users (must not be 'perimeter-dev').
+#   PERIMETER_CLOUD_USER_PASSWORD  Password assigned to all seeded users (must differ from the dev seed password).
 #
 # Optional overrides:
 #   NAMESPACE       Kubernetes namespace (default: perimeter)
@@ -23,14 +23,10 @@ DB_NAME="${DB_NAME:-perimeter_db}"
 DB_USER="${DB_USER:-perimeter}"
 POD_NAME="perimeter-db-setup-$$"
 SECRET_NAME="perimeter-db-setup-auth-$$"
+DEV_SEED_SHA256="d9c6dd2478751dbdbe58d907f1cc46d204b8bc26200a089657f0ee1d489f83e2"
 
-if [ -z "${PERIMETER_CLOUD_USER_PASSWORD:-}" ]; then
+if [[ -z "${PERIMETER_CLOUD_USER_PASSWORD:-}" ]]; then
   echo "ERROR: PERIMETER_CLOUD_USER_PASSWORD must be set." >&2
-  exit 1
-fi
-
-if [ "$PERIMETER_CLOUD_USER_PASSWORD" = "perimeter-dev" ]; then
-  echo "ERROR: PERIMETER_CLOUD_USER_PASSWORD must not be the public dev password." >&2
   exit 1
 fi
 
@@ -40,6 +36,18 @@ for cmd in aws kubectl node python3; do
     exit 1
   fi
 done
+
+GIVEN_SHA256="$(
+  node -e '
+    const { createHash } = require("node:crypto");
+    process.stdout.write(createHash("sha256").update(process.env.PERIMETER_CLOUD_USER_PASSWORD, "utf8").digest("hex"));
+  '
+)"
+
+if [[ "$GIVEN_SHA256" == "$DEV_SEED_SHA256" ]]; then
+  echo "ERROR: PERIMETER_CLOUD_USER_PASSWORD must not be the public dev seed password." >&2
+  exit 1
+fi
 
 AWS_REGION="${AWS_REGION:-$(terraform -chdir="$TF_DIR" output -raw region 2>/dev/null || echo us-east-1)}"
 DB_HOST="${DB_HOST:-$(terraform -chdir="$TF_DIR" output -raw db_address)}"
@@ -72,13 +80,11 @@ trap cleanup EXIT
 kubectl -n "$NAMESPACE" create secret generic "$SECRET_NAME" \
   --from-literal=PGPASSWORD="$MASTER_PASSWORD" >/dev/null
 
-# Strip only the dev-only password comment noise is unnecessary; init.sql + migrations are idempotent,
-# and the trailing UPDATE replaces every seeded user's password_hash in the same run.
 {
   cat "$HERE/init.sql"
   printf '\n'
   for migration in "$HERE"/migrations/*.sql; do
-    [ -f "$migration" ] || continue
+    [[ -f "$migration" ]] || continue
     cat "$migration"
     printf '\n'
   done
