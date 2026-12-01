@@ -18,8 +18,15 @@ from typing import Any, Dict, Optional
 import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
-from opentelemetry import trace
+from opentelemetry import _logs, trace
+from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+from opentelemetry.sdk._logs.export import (
+    BatchLogRecordProcessor,
+    LogExporter,
+    SimpleLogRecordProcessor,
+)
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import (
@@ -35,6 +42,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(na
 
 SERVICE_NAME = os.getenv("SERVICE_NAME", "frontend-proxy")
 OTEL_EXPORTER_OTLP_ENDPOINT = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+OTEL_EXPORTER_OTLP_LOGS_ENDPOINT = os.getenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT")
 CHECKOUT_SERVICE_URL = os.getenv("CHECKOUT_SERVICE_URL", "http://checkout-service:8080/checkout")
 INVENTORY_SERVICE_URL = os.getenv("INVENTORY_SERVICE_URL", "http://inventory-service:8080/reserve")
 PAYMENT_GATEWAY_URL = os.getenv("PAYMENT_GATEWAY_URL", "http://payment-gateway:8080/charge")
@@ -74,9 +82,53 @@ def configure_tracer(
     return provider
 
 
-# Configure tracer on startup
+def _resolve_logs_endpoint(otlp_endpoint: Optional[str]) -> Optional[str]:
+    """Derive the OTLP/HTTP logs endpoint from an explicit logs or traces endpoint."""
+    if OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:
+        return OTEL_EXPORTER_OTLP_LOGS_ENDPOINT
+    if not otlp_endpoint:
+        return None
+    if otlp_endpoint.endswith("/v1/traces"):
+        return otlp_endpoint[:-10] + "/v1/logs"
+    if otlp_endpoint.endswith("/v1/logs"):
+        return otlp_endpoint
+    return otlp_endpoint.rstrip("/") + "/v1/logs"
+
+
+def configure_logger(
+    service_name: str,
+    exporter: Optional[LogExporter] = None,
+    otlp_endpoint: Optional[str] = None,
+) -> LoggerProvider:
+    """Configures the OpenTelemetry LoggerProvider and attaches an OTLP handler."""
+    resource = Resource.create(
+        {
+            "service.name": service_name,
+            "service.namespace": "perimeter-test",
+            "perimeter.environment": "controlled-test",
+        }
+    )
+    provider = LoggerProvider(resource=resource)
+
+    logs_endpoint = _resolve_logs_endpoint(otlp_endpoint)
+    if exporter is not None:
+        provider.add_log_record_processor(SimpleLogRecordProcessor(exporter))
+    else:
+        _logs.set_logger_provider(provider)
+        if logs_endpoint:
+            otlp_log_exporter = OTLPLogExporter(endpoint=logs_endpoint)
+            provider.add_log_record_processor(BatchLogRecordProcessor(otlp_log_exporter))
+
+    logger.setLevel(logging.INFO)
+    otel_handler = LoggingHandler(level=logging.INFO, logger_provider=provider)
+    logger.addHandler(otel_handler)
+    return provider
+
+
+# Configure tracer and logger on startup
 tracer_provider = configure_tracer(SERVICE_NAME, otlp_endpoint=OTEL_EXPORTER_OTLP_ENDPOINT)
 tracer = trace.get_tracer("perimeter.test_services", "1.0.0")
+logger_provider = configure_logger(SERVICE_NAME, otlp_endpoint=OTEL_EXPORTER_OTLP_ENDPOINT)
 
 app = FastAPI(
     title=f"Perimeter Test Service: {SERVICE_NAME}",

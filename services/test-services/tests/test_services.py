@@ -212,3 +212,22 @@ def test_loadgen_validate_url():
     with pytest.raises(ValueError, match="Host and network location must not be empty"):
         loadgen.validate_url("http://")
 
+
+def test_configure_logger_exports_otlp_logs_with_service_name():
+    """configure_logger must attach an OTLP-compatible handler with service.name resource."""
+    from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
+
+    exporter = InMemoryLogRecordExporter()
+    provider = app.configure_logger("payment-gateway", exporter=exporter)
+    assert provider is not None
+
+    app.logger.info("test payment log message")
+    provider.force_flush()
+
+    records = exporter.get_finished_logs()
+    assert len(records) >= 1
+    last_record = records[-1]
+    assert last_record.log_record.body == "test payment log message"
+    assert last_record.resource.attributes["service.name"] == "payment-gateway"
+
+
