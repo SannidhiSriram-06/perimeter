@@ -24,6 +24,7 @@ logger = logging.getLogger("loadgen")
 DEFAULT_FRONTEND_URL = os.getenv(
     "FRONTEND_URL", "http://frontend-proxy.perimeter-test.svc.cluster.local:8080/api/checkout"
 )
+DEFAULT_RECOMMENDATION_URL = os.getenv("RECOMMENDATION_URL", "")
 DEFAULT_INTERVAL_SECONDS = float(os.getenv("INTERVAL_SECONDS", "2.0"))
 DEFAULT_MAX_REQUESTS = int(os.getenv("MAX_REQUESTS", "0"))
 ALLOWED_URL_SCHEMES = ("http", "https")
@@ -46,12 +47,14 @@ def run_loadgen(
     interval: float = DEFAULT_INTERVAL_SECONDS,
     max_requests: int = DEFAULT_MAX_REQUESTS,
     timeout: float = 10.0,
+    recommendation_url: str = DEFAULT_RECOMMENDATION_URL,
 ) -> int:
     """Sends steady checkout requests to frontend-proxy using httpx.
 
     Returns the number of completed requests.
     """
     valid_url = validate_url(url)
+    valid_rec_url = validate_url(recommendation_url) if recommendation_url else ""
     logger.info("Starting load generator targeting %s every %.1fs", valid_url, interval)
     count = 0
 
@@ -96,6 +99,12 @@ def run_loadgen(
             except Exception as exc:
                 elapsed_ms = (time.time() - start) * 1000.0
                 logger.error("Request #%d failed: %s (%.1f ms)", count, exc, elapsed_ms)
+
+            if valid_rec_url:
+                try:
+                    client.get(valid_rec_url)
+                except Exception as exc:
+                    logger.warning("Recommendation ping #%d failed: %s", count, exc)
 
             if 0 < max_requests <= count:
                 logger.info("Completed %d requested requests. Stopping.", count)

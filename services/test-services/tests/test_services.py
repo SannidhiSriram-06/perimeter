@@ -212,3 +212,96 @@ def test_loadgen_validate_url():
     with pytest.raises(ValueError, match="Host and network location must not be empty"):
         loadgen.validate_url("http://")
 
+
+def test_configure_logger_exports_otlp_logs_with_service_name():
+    """configure_logger must attach an OTLP-compatible handler with service.name resource."""
+    from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
+
+    exporter = InMemoryLogRecordExporter()
+    provider = app.configure_logger("payment-gateway", exporter=exporter)
+    assert provider is not None
+
+    app.logger.info("test payment log message")
+    provider.force_flush()
+
+    records = exporter.get_finished_logs()
+    assert len(records) >= 1
+    last_record = records[-1]
+    assert last_record.log_record.body == "test payment log message"
+    assert last_record.resource.attributes["service.name"] == "payment-gateway"
+
+
+def test_metrics_endpoint_exposes_prometheus_counters_and_histogram():
+    """GET /metrics must skip /health, normalize unmatched paths, and expose metrics."""
+    client = TestClient(app.app)
+    client.get("/health")
+    client.get("/recommendations")
+    client.get("/a%22b")
+
+    resp = client.get("/metrics")
+    assert resp.status_code == 200
+    assert "text/plain" in resp.headers["content-type"]
+    body = resp.text
+
+    assert 'path="/health"' not in body
+    assert 'path="/recommendations"' in body
+    assert 'path="unmatched"' in body
+    assert 'path="/a"b"' not in body
+    assert "http_requests_total{" in body
+    assert "http_request_errors_total{" in body
+    assert "http_request_duration_seconds_bucket{" in body
+    assert 'le="+Inf"' in body
+    assert "http_request_duration_seconds_sum{" in body
+    assert "http_request_duration_seconds_count{" in body
+
+
+def test_resolve_logs_endpoint_derives_v1_logs():
+    """_resolve_logs_endpoint should convert /v1/traces to /v1/logs when needed."""
+    assert (
+        app._resolve_logs_endpoint("http://collector:4318/v1/traces")
+        == "http://collector:4318/v1/logs"
+    )
+    assert app._resolve_logs_endpoint("http://collector:4318") == "http://collector:4318/v1/logs"
+    assert app._resolve_logs_endpoint(None) is None
+
+
+def test_loadgen_pings_recommendation_url_when_configured():
+    """run_loadgen should send steady requests to both frontend and recommendation URLs."""
+    with patch("httpx.Client.post") as mock_post, patch("httpx.Client.get") as mock_get:
+        mock_post.return_value = httpx.Response(200, json={"status": "ok"})
+        mock_get.return_value = httpx.Response(200, json={"items": []})
+        count = loadgen.run_loadgen(
+            url="http://frontend-proxy:8080/api/checkout",
+            interval=0.0,
+            max_requests=2,
+            recommendation_url="http://recommendation-engine:8080/recommendations",
+        )
+        assert count == 2
+        assert mock_post.call_count == 2
+        assert mock_get.call_count == 2
+
+
+def test_charge_timeout_emits_error_log_with_trace_id():
+    """Timeout on /charge must emit an ERROR log record inside the active span."""
+    from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
+
+    exporter = InMemoryLogRecordExporter()
+    provider = app.configure_logger("payment-gateway", exporter=exporter)
+    client = TestClient(app.app)
+
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+        mock_post.side_effect = httpx.ReadTimeout("bank timeout")
+        resp = client.post("/charge", json={"amount": 50.0})
+
+    assert resp.status_code == 504
+    provider.force_flush()
+
+    error_records = [
+        r for r in exporter.get_finished_logs() if r.log_record.severity_text == "ERROR"
+    ]
+    assert len(error_records) >= 1
+    rec = error_records[-1].log_record
+    assert "bank-network" in str(rec.body)
+    assert "504" in str(rec.body)
+    assert rec.trace_id != 0
+

@@ -36,8 +36,12 @@ spec:
           env:
             - name: FRONTEND_URL
               value: http://frontend-proxy.perimeter-test.svc.cluster.local:8080/api/checkout
+            - name: RECOMMENDATION_URL
+              value: http://recommendation-engine.perimeter-test.svc.cluster.local:8080/recommendations
             - name: INTERVAL_SECONDS
               value: "2.0"
+            - name: MAX_REQUESTS
+              value: "0"
           resources:
             requests:
               cpu: 20m
