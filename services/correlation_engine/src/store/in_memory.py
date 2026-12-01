@@ -34,6 +34,15 @@ class InMemoryEventStore(EventStore):
         ]
         return sorted(results, key=lambda event: (event.service, -event.ts.timestamp()))
 
+    def fetch_window(
+        self,
+        window_minutes: int = 15,
+        end_time: datetime | None = None,
+    ) -> list[EventRecord]:
+        start, end = time_window(window_minutes, end_time)
+        results = [event for event in self.events if start <= event.ts <= end]
+        return sorted(results, key=lambda event: (event.service, -event.ts.timestamp()))
+
     def fetch_by_incident(self, incident_id: str) -> list[EventRecord]:
         results = [event for event in self.events if incident_id in event.incident_ids]
         return sorted(results, key=lambda event: -event.ts.timestamp())

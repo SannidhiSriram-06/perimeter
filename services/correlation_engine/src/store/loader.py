@@ -25,3 +25,12 @@ def fetch_events(
 ) -> list[EventRecord]:
     """Fetch telemetry for the requested services in a trailing time window."""
     return store.fetch_events(services, window_minutes, end_time)
+
+
+def fetch_window(
+    store: EventStore,
+    window_minutes: int = 15,
+    end_time: datetime | None = None,
+) -> list[EventRecord]:
+    """Fetch telemetry across all services in a trailing time window."""
+    return store.fetch_window(window_minutes, end_time)
