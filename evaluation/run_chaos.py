@@ -233,13 +233,16 @@ def delete_chaos_manifest(manifest_path: Path, namespace: str = "perimeter-test"
     subprocess.run(cmd, check=False, capture_output=True, text=True)
 
 
-def execute_pipeline_live(
+def execute_pipeline_live_with_source(
     origin_service: str,
     direction: str = "both",
     max_depth: int = 3,
     correlation_url: str = DEFAULT_CORRELATION_URL,
-) -> list[str]:
-    """Execute the correlation pipeline against a live Correlation Engine instance."""
+) -> tuple[list[str], str]:
+    """Execute the correlation pipeline against a live Correlation Engine instance.
+
+    Returns a tuple of ``(impacted_services, telemetry_source)``.
+    """
     endpoint = resolve_correlation_endpoint(correlation_url)
     payload = json.dumps(
         {"service": origin_service, "direction": direction, "max_depth": max_depth}
@@ -255,12 +258,30 @@ def execute_pipeline_live(
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            return data.get("impacted_services", [])
+            services = data.get("impacted_services", [])
+            telemetry_source = str(data.get("telemetry_source") or "unknown")
+            return services, telemetry_source
     except urllib.error.URLError as e:
         raise ConnectionError(
             f"Could not reach Correlation Engine at {endpoint}: {e}. "
             "Ensure the engine is running or pass --dry-run for offline fixture evaluation."
         ) from e
+
+
+def execute_pipeline_live(
+    origin_service: str,
+    direction: str = "both",
+    max_depth: int = 3,
+    correlation_url: str = DEFAULT_CORRELATION_URL,
+) -> list[str]:
+    """Execute the correlation pipeline against a live Correlation Engine instance."""
+    services, _ = execute_pipeline_live_with_source(
+        origin_service=origin_service,
+        direction=direction,
+        max_depth=max_depth,
+        correlation_url=correlation_url,
+    )
+    return services
 
 
 def execute_pipeline_dry_run(
@@ -336,6 +357,7 @@ def run_single_scenario(
     print(f"Target: {origin} | Direction: {direction} | Expected: {expected}")
 
     found_services: list[str] = []
+    telemetry_source = "mock" if dry_run else "unknown"
     injected = False
     fault_applied_at: str | None = None
 
@@ -352,12 +374,17 @@ def run_single_scenario(
                 time.sleep(wait_seconds)
 
             print(f"Querying Correlation Engine at {correlation_url}...")
-            found_services = execute_pipeline_live(
+            found_services, telemetry_source = execute_pipeline_live_with_source(
                 origin_service=origin,
                 direction=direction,
                 max_depth=max_depth,
                 correlation_url=correlation_url,
             )
+            if telemetry_source != "live":
+                raise RuntimeError(
+                    "Refusing to report live accuracy unless telemetry_source=='live' "
+                    f"(got {telemetry_source!r}). Ensure live telemetry ingest is enabled."
+                )
         else:
             found_services, fault_applied_at = _run_dry_run_injection(
                 manifest_path=manifest_path,
@@ -386,6 +413,7 @@ def run_single_scenario(
     scored_result["environment"] = "controlled_test_environment"
     scored_result["environment_disclaimer"] = CONTROLLED_ENV_DISCLAIMER
     scored_result["dry_run"] = dry_run
+    scored_result["telemetry_source"] = telemetry_source
     scored_result["manifest"] = manifest_path.name if manifest_path else None
     scored_result["fault_applied_at"] = fault_applied_at
 
