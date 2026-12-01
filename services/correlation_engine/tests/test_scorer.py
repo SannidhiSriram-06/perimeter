@@ -258,3 +258,44 @@ class TestEvaluationScorer(unittest.TestCase):
             self.assertEqual(res["recall"], 1.0)
             self.assertEqual(res["excluded_violations"], [])
             self.assertEqual(res["environment"], "controlled_test_environment")
+
+
+class TestLLMScorer(unittest.TestCase):
+    """Tests for root-cause accuracy and claim verification scoring."""
+
+    def test_score_root_cause_hit(self) -> None:
+        from evaluation.benchmark.llm_scorer import score_root_cause
+
+        draft = {
+            "incident_id": "inc-1",
+            "hypothesis": {
+                "root_cause_service": "payment-gateway",
+                "cascade_path": ["payment-gateway", "checkout-service", "frontend-proxy"],
+                "summary": "Payment gateway pods crashed.",
+                "confidence": "high",
+            },
+            "claims": [],
+            "postmortem": {},
+        }
+        result = score_root_cause(draft, "payment-gateway")
+        self.assertTrue(result["root_cause_hit"])
+        self.assertEqual(result["predicted_service"], "payment-gateway")
+        self.assertEqual(result["expected_service"], "payment-gateway")
+        self.assertEqual(result["confidence"], "high")
+
+    def test_score_root_cause_miss(self) -> None:
+        from evaluation.benchmark.llm_scorer import score_root_cause
+
+        draft = {
+            "hypothesis": {
+                "root_cause_service": "checkout-service",
+                "cascade_path": ["checkout-service"],
+                "summary": "Checkout failed.",
+                "confidence": "medium",
+            }
+        }
+        result = score_root_cause(draft, "payment-gateway")
+        self.assertFalse(result["root_cause_hit"])
+        self.assertEqual(result["predicted_service"], "checkout-service")
+        self.assertEqual(result["expected_service"], "payment-gateway")
+
