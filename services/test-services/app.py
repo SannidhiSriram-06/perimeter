@@ -84,10 +84,13 @@ def configure_tracer(
     return provider
 
 
-def _resolve_logs_endpoint(otlp_endpoint: Optional[str]) -> Optional[str]:
+def _resolve_logs_endpoint(
+    otlp_endpoint: Optional[str],
+    otlp_logs_endpoint: Optional[str] = None,
+) -> Optional[str]:
     """Derive the OTLP/HTTP logs endpoint from an explicit logs or traces endpoint."""
-    if OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:
-        return OTEL_EXPORTER_OTLP_LOGS_ENDPOINT
+    if otlp_logs_endpoint:
+        return otlp_logs_endpoint
     if not otlp_endpoint:
         return None
     if otlp_endpoint.endswith("/v1/traces"):
@@ -112,7 +115,7 @@ def configure_logger(
     )
     provider = LoggerProvider(resource=resource)
 
-    logs_endpoint = _resolve_logs_endpoint(otlp_endpoint)
+    logs_endpoint = _resolve_logs_endpoint(otlp_endpoint, OTEL_EXPORTER_OTLP_LOGS_ENDPOINT)
     if exporter is not None:
         provider.add_log_record_processor(SimpleLogRecordProcessor(exporter))
     else:
@@ -157,7 +160,7 @@ _latency_counts: Dict[Tuple[str, str], int] = defaultdict(int)
 @app.middleware("http")
 async def record_prometheus_metrics(request: Request, call_next: Any) -> Response:
     """Record request count, error count, and latency histogram for Prometheus."""
-    if request.url.path == "/metrics":
+    if request.url.path in ("/metrics", "/health"):
         return await call_next(request)
 
     start = time.perf_counter()
@@ -169,7 +172,8 @@ async def record_prometheus_metrics(request: Request, call_next: Any) -> Respons
     finally:
         elapsed = time.perf_counter() - start
         method = request.method
-        path = request.url.path
+        route = request.scope.get("route")
+        path = route.path if route is not None and hasattr(route, "path") else "unmatched"
         with _metrics_lock:
             _request_counts[(method, path, status_code)] += 1
             if status_code >= 400:
@@ -282,6 +286,10 @@ async def frontend_checkout(request: Request) -> Response:
                 span.set_attribute("duration_ms", duration_ms)
 
                 if resp.status_code >= 500:
+                    logger.error(
+                        "Downstream checkout-service returned HTTP %d",
+                        resp.status_code,
+                    )
                     span.set_status(
                         Status(
                             StatusCode.ERROR,
@@ -363,6 +371,10 @@ async def checkout_process(request: Request) -> Response:
                     )
                     inv_span.set_attribute("http.status_code", inv_resp.status_code)
                     if inv_resp.status_code >= 400:
+                        logger.warning(
+                            "Downstream inventory-service returned HTTP %d",
+                            inv_resp.status_code,
+                        )
                         inv_span.set_status(
                             Status(StatusCode.ERROR, "Inventory reservation failed")
                         )
@@ -371,6 +383,7 @@ async def checkout_process(request: Request) -> Response:
                         inv_span.set_status(Status(StatusCode.OK))
                         inv_span.set_attribute("error", False)
             except Exception as exc:
+                logger.exception("Failed to connect to inventory-service")
                 inv_span.set_status(
                     Status(StatusCode.ERROR, f"Inventory reservation unreachable: {exc}")
                 )
@@ -389,6 +402,10 @@ async def checkout_process(request: Request) -> Response:
                 span.set_attribute("duration_ms", duration_ms)
 
                 if pay_resp.status_code >= 500:
+                    logger.error(
+                        "Downstream payment-gateway returned HTTP %d",
+                        pay_resp.status_code,
+                    )
                     span.set_status(
                         Status(
                             StatusCode.ERROR,
@@ -465,6 +482,10 @@ async def payment_charge(request: Request) -> Response:
                 span.set_attribute("http.status_code", bank_resp.status_code)
 
                 if bank_resp.status_code >= 500:
+                    logger.error(
+                        "Downstream bank-network returned HTTP %d",
+                        bank_resp.status_code,
+                    )
                     span.set_status(
                         Status(StatusCode.ERROR, "Upstream bank network connection timed out")
                     )
@@ -487,6 +508,10 @@ async def payment_charge(request: Request) -> Response:
                 )
         except httpx.TimeoutException:
             duration_ms = (time.time() - start_time) * 1000.0
+            logger.error(
+                "Upstream bank-network timed out (HTTP 504) after %.1fms",
+                duration_ms,
+            )
             span.set_attribute("duration_ms", duration_ms)
             span.set_attribute("http.status_code", 504)
             span.set_attribute("error", True)
@@ -546,6 +571,10 @@ async def bank_authorize(request: Request) -> Response:
         if target_status >= 500:
             span.set_attribute("error", True)
             if target_status == 504:
+                logger.error(
+                    "bank-network socket read timeout (HTTP 504) after %.0fms",
+                    duration_ms,
+                )
                 span.set_attribute("timeout", True)
                 span.set_status(
                     Status(
@@ -554,6 +583,10 @@ async def bank_authorize(request: Request) -> Response:
                     )
                 )
             else:
+                logger.error(
+                    "bank-network induced internal error (HTTP %d)",
+                    target_status,
+                )
                 span.set_status(
                     Status(StatusCode.ERROR, f"Bank internal error: status {target_status}")
                 )
@@ -602,6 +635,7 @@ async def inventory_reserve(request: Request) -> Response:
         duration_ms = (time.time() - start_time) * 1000.0
         span.set_attribute("duration_ms", duration_ms)
         span.set_status(Status(StatusCode.OK))
+        logger.info("Inventory reserved for stock check (HTTP 200) in %.1fms", duration_ms)
 
         return JSONResponse(
             status_code=200,
@@ -631,13 +665,17 @@ async def get_recommendations(request: Request) -> Response:
         span.set_attribute("rpc.service", "RecommendationEngine")
         span.set_attribute("rpc.method", "GetTrendingItems")
 
-        target_status = INDUCED_STATUS_CODE if INDUCED_STATUS_CODE > 0 else 503
+        target_status = INDUCED_STATUS_CODE if INDUCED_STATUS_CODE > 0 else 200
         span.set_attribute("http.status_code", target_status)
 
         duration_ms = (time.time() - start_time) * 1000.0
         span.set_attribute("duration_ms", duration_ms)
 
         if target_status >= 400:
+            logger.error(
+                "recommendation-engine returned HTTP %d",
+                target_status,
+            )
             span.set_attribute("error", True)
             span.set_status(
                 Status(
