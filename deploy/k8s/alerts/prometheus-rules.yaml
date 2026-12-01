@@ -19,3 +19,32 @@ spec:
           annotations:
             summary: "Test service {{ $labels.service }} is down"
             description: "Scrape target for {{ $labels.service }} in perimeter-test has been unreachable for 30s."
+
+        - alert: TestServiceHighLatency
+          expr: |
+            histogram_quantile(
+              0.95,
+              sum by (le, service) (rate(http_request_duration_seconds_bucket{namespace="perimeter-test"}[2m]))
+            ) > 0.5
+          for: 30s
+          labels:
+            severity: warning
+            service: "{{ $labels.service }}"
+          annotations:
+            summary: "High p95 latency on {{ $labels.service }}"
+            description: "95th percentile HTTP request latency on {{ $labels.service }} exceeded 500ms for 30s."
+
+        - alert: TestServiceHighErrorRate
+          expr: |
+            (
+              sum by (service) (rate(http_request_errors_total{namespace="perimeter-test"}[2m]))
+              /
+              clamp_min(sum by (service) (rate(http_requests_total{namespace="perimeter-test"}[2m])), 1e-9)
+            ) > 0.05
+          for: 30s
+          labels:
+            severity: critical
+            service: "{{ $labels.service }}"
+          annotations:
+            summary: "High HTTP error rate on {{ $labels.service }}"
+            description: "HTTP 4xx/5xx error ratio on {{ $labels.service }} exceeded 5% for 30s."
