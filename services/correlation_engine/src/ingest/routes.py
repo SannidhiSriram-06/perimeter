@@ -7,19 +7,18 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
 
 from ..store.base import EventRecord, EventStore
-from ..store.in_memory import InMemoryEventStore
+from ..store.provider import get_store
 from .otlp import parse_otlp_logs, parse_otlp_traces
 
 MAX_BODY_BYTES = 2 * 1024 * 1024
 MAX_RECORDS_PER_REQUEST = 5_000
 
 router = APIRouter()
-_fallback_store = InMemoryEventStore()
 
 
 def get_ingest_store() -> EventStore:
     """Return the active EventStore instance for ingest routes."""
-    return _fallback_store
+    return get_store()
 
 
 def _read_json_body_sync_checks(content_length: str | None) -> None:

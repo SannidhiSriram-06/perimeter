@@ -185,3 +185,126 @@ def test_mongo_store_fetch_window_queries_time_range_without_service_filter() ->
 
     with pytest.raises(ValueError, match="window_minutes"):
         store.fetch_window(window_minutes=0)
+
+
+def test_get_store_caches_instance_and_respects_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.store.provider import get_store, reset_store_cache
+
+    reset_store_cache()
+    monkeypatch.delenv("PERIMETER_EVENT_STORE", raising=False)
+
+    s1 = get_store()
+    s2 = get_store()
+    assert isinstance(s1, InMemoryEventStore)
+    assert s1 is s2
+
+    reset_store_cache()
+    monkeypatch.setenv("PERIMETER_EVENT_STORE", "mongo")
+    monkeypatch.setenv("MONGO_URI", "mongodb://127.0.0.1:27017")
+    s_mongo = get_store()
+    assert isinstance(s_mongo, MongoEventStore)
+
+    reset_store_cache()
+    monkeypatch.setenv("PERIMETER_EVENT_STORE", "unknown-backend")
+    with pytest.raises(ValueError, match="PERIMETER_EVENT_STORE"):
+        get_store()
+    reset_store_cache()
+
+
+def test_load_telemetry_empty_store_returns_empty_namedtuple() -> None:
+    from src.store.provider import Telemetry, load_telemetry
+
+    store = InMemoryEventStore()
+    telemetry = load_telemetry(store)
+
+    assert isinstance(telemetry, Telemetry)
+    assert telemetry.spans == []
+    assert telemetry.logs == []
+    assert telemetry.metrics == []
+
+
+def test_load_telemetry_derives_spans_logs_and_metrics_with_baseline() -> None:
+    from src.store.provider import load_telemetry
+
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    store = InMemoryEventStore()
+
+    # Previous window (20 minutes ago): healthy baseline for checkout-service & payment-gateway
+    store.insert_batch(
+        [
+            EventRecord(
+                service="checkout-service",
+                ts=now - timedelta(minutes=20),
+                event_type="span",
+                span_id="prev-co-1",
+                duration_ms=200.0,
+                status_code=200,
+            ),
+            EventRecord(
+                service="payment-gateway",
+                ts=now - timedelta(minutes=22),
+                event_type="span",
+                span_id="prev-pg-1",
+                duration_ms=150.0,
+                status_code=200,
+            ),
+        ]
+    )
+
+    # Current window (last 15 minutes): two-service failure cascade + error log
+    store.insert_batch(
+        [
+            EventRecord(
+                service="checkout-service",
+                ts=now - timedelta(minutes=2),
+                event_type="span",
+                span_id="cur-co-1",
+                parent_span_id=None,
+                duration_ms=4200.0,
+                status_code=500,
+                severity="ERROR",
+                payload={"status_message": "payment failed"},
+            ),
+            EventRecord(
+                service="payment-gateway",
+                ts=now - timedelta(minutes=2),
+                event_type="span",
+                span_id="cur-pg-1",
+                parent_span_id="cur-co-1",
+                duration_ms=4000.0,
+                status_code=504,
+                severity="ERROR",
+                payload={"status_message": "bank timeout"},
+            ),
+            EventRecord(
+                service="payment-gateway",
+                ts=now - timedelta(minutes=1),
+                event_type="log",
+                severity="ERROR",
+                payload={"message": "socket timeout"},
+            ),
+        ]
+    )
+
+    telemetry = load_telemetry(store, window_minutes=15, end_time=now)
+
+    assert len(telemetry.spans) == 2
+    span_by_id = {s["span_id"]: s for s in telemetry.spans}
+    assert span_by_id["cur-co-1"]["service_name"] == "checkout-service"
+    assert span_by_id["cur-pg-1"]["parent_span_id"] == "cur-co-1"
+    assert span_by_id["cur-pg-1"]["status_code"] == 504
+    assert span_by_id["cur-pg-1"]["status_message"] == "bank timeout"
+
+    assert len(telemetry.logs) == 1
+    assert telemetry.logs[0]["service"] == "payment-gateway"
+    assert telemetry.logs[0]["level"] == "error"
+    assert telemetry.logs[0]["message"] == "socket timeout"
+
+    metrics_by_key = {(m["service"], m["name"]): m for m in telemetry.metrics}
+    co_lat = metrics_by_key[("checkout-service", "p95_latency_seconds")]
+    assert co_lat["value"] == pytest.approx(4.2)
+    assert co_lat["baseline"] == pytest.approx(0.2)
+
+    pg_err = metrics_by_key[("payment-gateway", "error_rate_percent")]
+    assert pg_err["value"] == pytest.approx(100.0)
+    assert pg_err["baseline"] == pytest.approx(0.0)
