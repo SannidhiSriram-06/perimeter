@@ -232,16 +232,21 @@ def test_configure_logger_exports_otlp_logs_with_service_name():
 
 
 def test_metrics_endpoint_exposes_prometheus_counters_and_histogram():
-    """GET /metrics must expose request count, error count, and latency histogram."""
+    """GET /metrics must skip /health, normalize unmatched paths, and expose metrics."""
     client = TestClient(app.app)
     client.get("/health")
-    client.get("/nonexistent-path")
+    client.get("/recommendations")
+    client.get("/a%22b")
 
     resp = client.get("/metrics")
     assert resp.status_code == 200
     assert "text/plain" in resp.headers["content-type"]
     body = resp.text
 
+    assert 'path="/health"' not in body
+    assert 'path="/recommendations"' in body
+    assert 'path="unmatched"' in body
+    assert 'path="/a"b"' not in body
     assert "http_requests_total{" in body
     assert "http_request_errors_total{" in body
     assert "http_request_duration_seconds_bucket{" in body
@@ -276,5 +281,27 @@ def test_loadgen_pings_recommendation_url_when_configured():
         assert mock_get.call_count == 2
 
 
+def test_charge_timeout_emits_error_log_with_trace_id():
+    """Timeout on /charge must emit an ERROR log record inside the active span."""
+    from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
 
+    exporter = InMemoryLogRecordExporter()
+    provider = app.configure_logger("payment-gateway", exporter=exporter)
+    client = TestClient(app.app)
+
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+        mock_post.side_effect = httpx.ReadTimeout("bank timeout")
+        resp = client.post("/charge", json={"amount": 50.0})
+
+    assert resp.status_code == 504
+    provider.force_flush()
+
+    error_records = [
+        r for r in exporter.get_finished_logs() if r.log_record.severity_text == "ERROR"
+    ]
+    assert len(error_records) >= 1
+    rec = error_records[-1].log_record
+    assert "bank-network" in str(rec.body)
+    assert "504" in str(rec.body)
+    assert rec.trace_id != 0
 
