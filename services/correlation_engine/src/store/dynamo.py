@@ -8,7 +8,7 @@ from uuid import uuid4
 import boto3
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 
-from .base import EventRecord, EventStore
+from .base import EventRecord, EventStore, time_window
 
 TTL_SECONDS = 48 * 3600
 BATCH_WRITE_LIMIT = 25
@@ -28,6 +28,25 @@ def _to_dynamo_value(value: Any) -> Any:
     if isinstance(value, list):
         return [_to_dynamo_value(v) for v in value]
     return value
+
+
+def _from_dynamo_value(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return int(value) if value == int(value) else float(value)
+    if isinstance(value, dict):
+        return {k: _from_dynamo_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_from_dynamo_value(v) for v in value]
+    return value
+
+
+def _deserialize_item(item: dict[str, Any]) -> EventRecord:
+    plain = {
+        key: _from_dynamo_value(_deserializer.deserialize(val))
+        for key, val in item.items()
+        if key not in ("sk", "expires_at")
+    }
+    return EventRecord.model_validate(plain)
 
 
 def _format_sk(ts: datetime, event_id: str | None = None) -> str:
@@ -91,20 +110,82 @@ class DynamoEventStore(EventStore):
                 raise RuntimeError("DynamoDB batch_write_item left unprocessed items after retries")
         return len(items)
 
+    def _paginate(self, method_name: str, params: dict[str, Any]) -> list[EventRecord]:
+        items: list[EventRecord] = []
+        call_params = dict(params)
+        method = getattr(self.client, method_name)
+        while True:
+            response = method(**call_params)
+            for item in response.get("Items", []):
+                items.append(_deserialize_item(item))
+            last_key = response.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            call_params["ExclusiveStartKey"] = last_key
+        return items
+
     def fetch_events(
         self,
         services: Sequence[str],
         window_minutes: int = 15,
         end_time: datetime | None = None,
     ) -> list[EventRecord]:
-        raise NotImplementedError("fetch_events will be implemented in stage 3")
+        start, end = time_window(window_minutes, end_time)
+        if not services:
+            return []
+
+        start_sk = start.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        end_sk = f"{end.strftime('%Y-%m-%dT%H:%M:%S.%fZ')}#~"
+
+        results: list[EventRecord] = []
+        for service in dict.fromkeys(services):
+            results.extend(
+                self._paginate(
+                    "query",
+                    {
+                        "TableName": self.table_name,
+                        "KeyConditionExpression": "#svc = :svc AND sk BETWEEN :start_sk AND :end_sk",
+                        "ExpressionAttributeNames": {"#svc": "service"},
+                        "ExpressionAttributeValues": {
+                            ":svc": {"S": service},
+                            ":start_sk": {"S": start_sk},
+                            ":end_sk": {"S": end_sk},
+                        },
+                    },
+                )
+            )
+        return sorted(results, key=lambda event: (event.service, -event.ts.timestamp()))
 
     def fetch_window(
         self,
         window_minutes: int = 15,
         end_time: datetime | None = None,
     ) -> list[EventRecord]:
-        raise NotImplementedError("fetch_window will be implemented in stage 3")
+        start, end = time_window(window_minutes, end_time)
+        start_ts = start.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        end_ts = end.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+        results = self._paginate(
+            "scan",
+            {
+                "TableName": self.table_name,
+                "FilterExpression": "ts BETWEEN :start_ts AND :end_ts",
+                "ExpressionAttributeValues": {
+                    ":start_ts": {"S": start_ts},
+                    ":end_ts": {"S": end_ts},
+                },
+            },
+        )
+        filtered = [event for event in results if start <= event.ts <= end]
+        return sorted(filtered, key=lambda event: (event.service, -event.ts.timestamp()))
 
     def fetch_by_incident(self, incident_id: str) -> list[EventRecord]:
-        raise NotImplementedError("fetch_by_incident will be implemented in stage 3")
+        results = self._paginate(
+            "scan",
+            {
+                "TableName": self.table_name,
+                "FilterExpression": "contains(incident_ids, :inc_id)",
+                "ExpressionAttributeValues": {":inc_id": {"S": incident_id}},
+            },
+        )
+        return sorted(results, key=lambda event: -event.ts.timestamp())
