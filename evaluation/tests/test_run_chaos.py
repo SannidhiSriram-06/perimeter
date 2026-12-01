@@ -202,7 +202,10 @@ class TestChaosHarness(unittest.TestCase):
         manifest = REPO_ROOT / "evaluation" / "chaos" / "01-pod-kill-payment-gateway.yaml"
 
         with (
-            patch("evaluation.run_chaos.execute_pipeline_live", side_effect=ConnectionError("Engine down")),
+            patch(
+                "evaluation.run_chaos.execute_pipeline_live_with_source",
+                side_effect=ConnectionError("Engine down"),
+            ),
             self.assertRaises(ConnectionError),
         ):
             run_single_scenario(
@@ -278,6 +281,106 @@ class TestChaosHarness(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             validate_correlation_url("http://malicious-external-host.com")
+
+    @patch("evaluation.run_chaos.delete_chaos_manifest")
+    @patch("evaluation.run_chaos.apply_chaos_manifest")
+    @patch("evaluation.run_chaos.check_kubectl_available", return_value=True)
+    def test_live_mode_refuses_mock_telemetry_source(
+        self,
+        _mock_kubectl: MagicMock,
+        _mock_apply: MagicMock,
+        mock_delete: MagicMock,
+    ) -> None:
+        """Live mode must refuse to report accuracy when engine falls back to mock telemetry."""
+        sc = {
+            "scenario_id": "test-refuse-mock",
+            "origin_service": "payment-gateway",
+            "direction": "both",
+            "expected_services": ["payment-gateway"],
+        }
+        manifest = REPO_ROOT / "evaluation" / "chaos" / "01-pod-kill-payment-gateway.yaml"
+        with (
+            patch(
+                "evaluation.run_chaos.execute_pipeline_live_with_source",
+                return_value=(["payment-gateway"], "mock"),
+            ),
+            self.assertRaises(RuntimeError, msg="Refusing to report live accuracy from mock"),
+        ):
+            run_single_scenario(
+                scenario=sc,
+                manifest_path=manifest,
+                dry_run=False,
+                wait_seconds=0,
+            )
+        mock_delete.assert_called_once()
+
+    @patch("evaluation.run_chaos.delete_chaos_manifest")
+    @patch("evaluation.run_chaos.apply_chaos_manifest")
+    @patch("evaluation.run_chaos.check_kubectl_available", return_value=True)
+    def test_live_mode_records_live_telemetry_source(
+        self,
+        _mock_kubectl: MagicMock,
+        _mock_apply: MagicMock,
+        _mock_delete: MagicMock,
+    ) -> None:
+        """Live mode should record telemetry_source='live' in the scored output."""
+        sc = {
+            "scenario_id": "test-live-source",
+            "origin_service": "payment-gateway",
+            "direction": "both",
+            "expected_services": ["payment-gateway"],
+        }
+        manifest = REPO_ROOT / "evaluation" / "chaos" / "01-pod-kill-payment-gateway.yaml"
+        with (
+            patch(
+                "evaluation.run_chaos.execute_pipeline_live_with_source",
+                return_value=(["payment-gateway"], "live"),
+            ),
+            tempfile.TemporaryDirectory() as tmpdir,
+        ):
+            res = run_single_scenario(
+                scenario=sc,
+                manifest_path=manifest,
+                dry_run=False,
+                wait_seconds=0,
+                output_dir=Path(tmpdir),
+            )
+        self.assertEqual(res["telemetry_source"], "live")
+        self.assertTrue(res["passed"])
+
+    @patch("evaluation.run_chaos.delete_chaos_manifest")
+    @patch("evaluation.run_chaos.apply_chaos_manifest")
+    @patch("evaluation.run_chaos.check_kubectl_available", return_value=True)
+    def test_live_mode_refuses_missing_telemetry_source(
+        self,
+        _mock_kubectl: MagicMock,
+        _mock_apply: MagicMock,
+        mock_delete: MagicMock,
+    ) -> None:
+        """Live mode must refuse to report accuracy when telemetry_source is missing ('unknown')."""
+        sc = {
+            "scenario_id": "test-refuse-unknown",
+            "origin_service": "payment-gateway",
+            "direction": "both",
+            "expected_services": ["payment-gateway"],
+        }
+        manifest = REPO_ROOT / "evaluation" / "chaos" / "01-pod-kill-payment-gateway.yaml"
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = b'{"impacted_services": ["payment-gateway"]}'
+        mock_resp.__enter__ = lambda s: s
+        mock_resp.__exit__ = lambda *args: None
+
+        with (
+            patch("urllib.request.urlopen", return_value=mock_resp),
+            self.assertRaises(RuntimeError),
+        ):
+            run_single_scenario(
+                scenario=sc,
+                manifest_path=manifest,
+                dry_run=False,
+                wait_seconds=0,
+            )
+        mock_delete.assert_called_once()
 
 
 if __name__ == "__main__":
