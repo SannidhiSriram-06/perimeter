@@ -250,4 +250,31 @@ def test_metrics_endpoint_exposes_prometheus_counters_and_histogram():
     assert "http_request_duration_seconds_count{" in body
 
 
+def test_resolve_logs_endpoint_derives_v1_logs():
+    """_resolve_logs_endpoint should convert /v1/traces to /v1/logs when needed."""
+    assert (
+        app._resolve_logs_endpoint("http://collector:4318/v1/traces")
+        == "http://collector:4318/v1/logs"
+    )
+    assert app._resolve_logs_endpoint("http://collector:4318") == "http://collector:4318/v1/logs"
+    assert app._resolve_logs_endpoint(None) is None
+
+
+def test_loadgen_pings_recommendation_url_when_configured():
+    """run_loadgen should send steady requests to both frontend and recommendation URLs."""
+    with patch("httpx.Client.post") as mock_post, patch("httpx.Client.get") as mock_get:
+        mock_post.return_value = httpx.Response(200, json={"status": "ok"})
+        mock_get.return_value = httpx.Response(200, json={"items": []})
+        count = loadgen.run_loadgen(
+            url="http://frontend-proxy:8080/api/checkout",
+            interval=0.0,
+            max_requests=2,
+            recommendation_url="http://recommendation-engine:8080/recommendations",
+        )
+        assert count == 2
+        assert mock_post.call_count == 2
+        assert mock_get.call_count == 2
+
+
+
 

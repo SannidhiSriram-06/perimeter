@@ -25,7 +25,8 @@ All microservices run from a single unified container image with service behavio
 | :--- | :--- | :--- |
 | `SERVICE_NAME` | `frontend-proxy` | Selects which service identity and routing behavior to assume |
 | `PORT` | `8080` | Port to bind HTTP server |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | *(none)* | OpenTelemetry Collector endpoint (e.g. `http://perimeter-otel-collector-opentelemetry-collector.perimeter.svc.cluster.local:4318/v1/traces`) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | *(none)* | OpenTelemetry Collector traces endpoint (e.g. `http://perimeter-otel-collector-opentelemetry-collector.perimeter.svc.cluster.local:4318/v1/traces`) |
+| `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | *(derived from traces endpoint)* | OpenTelemetry Collector logs endpoint (e.g. `http://perimeter-otel-collector-opentelemetry-collector.perimeter.svc.cluster.local:4318/v1/logs`) |
 | `CHECKOUT_SERVICE_URL` | `http://checkout-service:8080/checkout` | Target endpoint for `frontend-proxy` calls |
 | `INVENTORY_SERVICE_URL` | `http://inventory-service:8080/reserve` | Target endpoint for inventory checks |
 | `PAYMENT_GATEWAY_URL` | `http://payment-gateway:8080/charge` | Target endpoint for payment authorization |
@@ -66,3 +67,14 @@ Manifests are located in `deploy/k8s/test-services/`:
 kubectl apply -k deploy/k8s/test-services/
 ```
 All pods run in namespace `perimeter-test` with labels matching `evaluation/chaos/*.yaml` selectors (`app=payment-gateway`, `app=bank-network`, etc.).
+
+---
+
+## 5. Telemetry Signals (`/metrics` & OTLP)
+
+Each test service emits three real telemetry signals:
+1. **Traces (OTLP/HTTP)**: Distributed spans exported to `OTEL_EXPORTER_OTLP_ENDPOINT` with `service.name`.
+2. **Logs (OTLP/HTTP)**: Structured Python logs exported to `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` with `service.name` resource attributes.
+3. **Metrics (Prometheus `/metrics`)**: Exposes `http_requests_total`, `http_request_errors_total`, and `http_request_duration_seconds` histogram buckets (`0.005s` to `5.0s` and `+Inf`) on port `8080`.
+
+The `loadgen` Deployment continuously sends checkout traffic to `frontend-proxy` and periodic requests to `recommendation-engine` every 2 seconds (`MAX_REQUESTS=0`).
