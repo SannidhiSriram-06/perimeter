@@ -74,7 +74,7 @@ trap cleanup EXIT
 CA_PATH="${DATABASE_CA_FILE:-}"
 if [[ -z "$CA_PATH" ]]; then
   TEMP_CA_FILE="$(mktemp)"
-  curl -fsSL "$RDS_GLOBAL_CA_URL" -o "$TEMP_CA_FILE"
+  curl --proto '=https' --tlsv1.2 -fsSL "$RDS_GLOBAL_CA_URL" -o "$TEMP_CA_FILE"
   CA_PATH="$TEMP_CA_FILE"
 elif [[ ! -f "$CA_PATH" ]]; then
   echo "ERROR: DATABASE_CA_FILE does not exist: $CA_PATH" >&2
