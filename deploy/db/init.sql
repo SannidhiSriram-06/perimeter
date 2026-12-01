@@ -81,7 +81,22 @@ CREATE TABLE IF NOT EXISTS incidents (
     reviewed_by VARCHAR(6) REFERENCES users(id) ON DELETE SET NULL,
     reviewed_at TIMESTAMPTZ,
     finalized_at TIMESTAMPTZ,
+    fingerprint VARCHAR(255),
+    resolved_at TIMESTAMPTZ,
+    drafted_at TIMESTAMPTZ,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ----------------------------------------------------------------------------
+-- 6. Incident Pages Table
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS incident_pages (
+    id SERIAL PRIMARY KEY,
+    incident_id UUID NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+    user_id VARCHAR(6) NOT NULL,
+    role TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('sent', 'failed', 'skipped')),
+    created_at TIMESTAMPTZ DEFAULT now()
 );
 
 -- ----------------------------------------------------------------------------
@@ -90,6 +105,10 @@ CREATE TABLE IF NOT EXISTS incidents (
 CREATE INDEX IF NOT EXISTS idx_services_owning_team_id ON services(owning_team_id);
 CREATE INDEX IF NOT EXISTS idx_team_members_team_id ON team_members(team_id);
 CREATE INDEX IF NOT EXISTS idx_incidents_alert_service_id ON incidents(alert_service_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_incidents_open_fingerprint
+    ON incidents(fingerprint)
+    WHERE resolved_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_incident_pages_incident_id ON incident_pages(incident_id);
 
 -- ----------------------------------------------------------------------------
 -- Seed Data
