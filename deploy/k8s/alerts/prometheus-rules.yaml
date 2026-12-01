@@ -48,3 +48,16 @@ spec:
           annotations:
             summary: "High HTTP error rate on {{ $labels.service }}"
             description: "HTTP 4xx/5xx error ratio on {{ $labels.service }} exceeded 5% for 30s."
+
+        - alert: TestServiceHighCPU
+          expr: |
+            sum by (container) (
+              rate(container_cpu_usage_seconds_total{namespace="perimeter-test",container!="",container!="POD"}[2m])
+            ) > 0.2
+          for: 30s
+          labels:
+            severity: warning
+            service: "{{ $labels.container }}"
+          annotations:
+            summary: "High CPU usage on {{ $labels.container }}"
+            description: "Container CPU usage for {{ $labels.container }} in perimeter-test exceeded 0.2 cores for 30s."

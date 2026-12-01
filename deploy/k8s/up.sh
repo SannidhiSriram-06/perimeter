@@ -42,6 +42,9 @@ kubectl -n "$NS" create configmap perimeter-db-init --from-file=init.sql="$ROOT/
 helm upgrade --install perimeter-monitoring prometheus-community/kube-prometheus-stack \
   --version "$PROMETHEUS_STACK_VERSION" --namespace "$NS" -f "$HERE/values/prometheus-values.yaml" --wait --timeout 10m
 
+kubectl apply -f "$HERE/alerts/servicemonitor.yaml"
+kubectl apply -f "$HERE/alerts/prometheus-rules.yaml"
+
 helm upgrade --install perimeter-otel-collector open-telemetry/opentelemetry-collector \
   --version "$OTEL_COLLECTOR_CHART_VERSION" --namespace "$NS" -f "$HERE/values/otel-collector-values.yaml" --wait --timeout 5m
 
