@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import time
 import urllib.request
 from datetime import datetime, timezone
@@ -14,6 +15,28 @@ try:
     from datetime import UTC
 except ImportError:  # pragma: no cover
     UTC = timezone.utc  # noqa: UP017
+
+SAFE_INCIDENT_ID_REGEX = re.compile(r"^[a-zA-Z0-9-]+$")
+ALLOWED_BFF_URLS: dict[str, str] = {
+    "http://127.0.0.1:3001": "http://127.0.0.1:3001",
+    "http://localhost:3001": "http://localhost:3001",
+    "http://perimeter-bff.perimeter.svc.cluster.local:3001": (
+        "http://perimeter-bff.perimeter.svc.cluster.local:3001"
+    ),
+}
+
+
+def validate_bff_target(bff_url: str, incident_id: str) -> str:
+    """Validate BFF base URL and incident ID against allowlists to prevent SSRF."""
+    base = ALLOWED_BFF_URLS.get(bff_url.strip().rstrip("/"))
+    if not base:
+        raise ValueError(
+            f"Unsupported BFF URL '{bff_url}'. Allowed: {', '.join(sorted(ALLOWED_BFF_URLS))}"
+        )
+    cleaned_id = incident_id.strip()
+    if not SAFE_INCIDENT_ID_REGEX.match(cleaned_id):
+        raise ValueError(f"Invalid incident ID '{incident_id}'.")
+    return f"{base}/api/v1/incidents/{cleaned_id}"
 
 
 def parse_iso_timestamp(value: str) -> datetime:
@@ -42,7 +65,7 @@ def fetch_incident_timing(
     poll_interval: float = 1.0,
 ) -> dict[str, Any]:
     """Poll `GET /api/v1/incidents/:id` until `drafted_at` is set and return timing metrics."""
-    url = f"{bff_url.rstrip('/')}/api/v1/incidents/{incident_id}"
+    url = validate_bff_target(bff_url, incident_id)
     deadline = time.monotonic() + timeout_seconds
 
     while True:

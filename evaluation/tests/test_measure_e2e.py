@@ -70,3 +70,16 @@ def test_fetch_incident_timing_polls_until_drafted_at() -> None:
     assert result["incident_id"] == "inc-123"
     assert result["e2e_seconds"] == pytest.approx(3.25)
     assert result["root_cause_draft"]["hypothesis"]["root_cause_service"] == "payment-gateway"
+
+
+def test_validate_bff_target_rejects_untrusted_hosts_and_bad_ids() -> None:
+    from evaluation.measure_e2e import validate_bff_target
+
+    assert (
+        validate_bff_target("http://127.0.0.1:3001/", "inc-123")
+        == "http://127.0.0.1:3001/api/v1/incidents/inc-123"
+    )
+    with pytest.raises(ValueError, match="Unsupported BFF URL"):
+        validate_bff_target("http://evil.example.com", "inc-123")
+    with pytest.raises(ValueError, match="Invalid incident ID"):
+        validate_bff_target("http://127.0.0.1:3001", "../admin")
