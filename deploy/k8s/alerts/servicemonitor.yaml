@@ -1,0 +1,23 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: perimeter-test-services
+  namespace: perimeter
+  labels:
+    release: perimeter-monitoring
+    perimeter.io/environment: controlled-test
+spec:
+  namespaceSelector:
+    matchNames:
+      - perimeter-test
+  selector:
+    matchLabels:
+      perimeter.io/environment: controlled-test
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_service_label_app]
+          targetLabel: service
