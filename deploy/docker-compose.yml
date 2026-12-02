@@ -44,6 +44,12 @@ services:
       - "127.0.0.1:${CORRELATION_ENGINE_PORT:-8000}:8000"
     environment:
       MONGO_URI: mongodb://mongo:27017/perimeter_events
+      PERIMETER_EVENT_STORE: ${PERIMETER_EVENT_STORE:-memory}
+      PERIMETER_DYNAMO_TABLE: ${PERIMETER_DYNAMO_TABLE:-perimeter-events}
+      PERIMETER_ALLOW_MOCK: ${PERIMETER_ALLOW_MOCK:-true}
+      # Self-hosted model. Empty means Groq.
+      PERIMETER_LLM_BASE_URL: ${PERIMETER_LLM_BASE_URL:-}
+      PERIMETER_LLM_API_KEY: ${PERIMETER_LLM_API_KEY:-}
       # Optional. Without a key the engine still correlates; incidents just get no root-cause draft.
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       PERIMETER_LLM_MODEL: ${PERIMETER_LLM_MODEL:-openai/gpt-oss-120b}
@@ -65,6 +71,10 @@ services:
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:?set WEBHOOK_SECRET in .env}
       CORRELATION_URL: http://correlation-engine:8000
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      # Empty means paging is recorded as skipped.
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      DASHBOARD_URL: ${DASHBOARD_URL:-http://localhost:5173}
+      DATABASE_CA_FILE: ${DATABASE_CA_FILE:-}
       EVALUATION_RESULTS_DIR: ${EVALUATION_RESULTS_DIR:-/app/evaluation/benchmark/results}
     volumes:
       - ../evaluation/benchmark/results:/app/evaluation/benchmark/results:ro

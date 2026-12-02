@@ -1,5 +1,5 @@
-# OpenTelemetry Collector: receives OTLP spans from services and prints them.
-# Exporters are "debug" for now. Swap in a trace backend when one is chosen.
+# OpenTelemetry Collector: receives OTLP traces and logs from services, prints them and forwards them to the
+# correlation engine, which stores them and builds the blast radius from them.
 mode: deployment
 image:
   repository: otel/opentelemetry-collector-contrib
@@ -14,18 +14,29 @@ config:
         http:
           endpoint: 0.0.0.0:4318
   processors:
-    batch: {}
+    # The engine rejects a request over 5000 records or 2 MiB, so batches are kept well below both.
+    batch:
+      send_batch_size: 512
+      send_batch_max_size: 1000
   exporters:
     debug:
       verbosity: detailed
+    otlphttp/engine:
+      endpoint: http://perimeter-engine.perimeter.svc.cluster.local:8000
+      # The engine reads OTLP/HTTP JSON only, uncompressed.
+      encoding: json
+      compression: none
   service:
     pipelines:
       traces:
         receivers: [otlp]
         processors: [batch]
-        exporters: [debug]
+        exporters: [debug, otlphttp/engine]
       metrics: null
-      logs: null
+      logs:
+        receivers: [otlp]
+        processors: [batch]
+        exporters: [debug, otlphttp/engine]
 ports:
   metrics:
     enabled: true

@@ -10,6 +10,10 @@ bff:
   corsOrigin: http://localhost:5173
   # Number of reverse proxies in front of the BFF (0 if none).
   trustProxy: 0
+  # Link used in on-call pages.
+  dashboardUrl: http://localhost:5173
+  # Path to a CA bundle for verified TLS to Postgres. Empty for the in-cluster database.
+  databaseCaFile: ""
   resources:
     requests: { cpu: 50m, memory: 96Mi, ephemeral-storage: 100Mi }
     limits: { memory: 256Mi, ephemeral-storage: 500Mi }
@@ -19,9 +23,20 @@ engine:
   imagePullPolicy: IfNotPresent
   port: 8000
   llmModel: openai/gpt-oss-120b
+  # Telemetry store: memory, mongo or dynamodb.
+  eventStore: memory
+  # Used when eventStore is mongo.
+  mongoUri: ""
+  # Used when eventStore is dynamodb.
+  dynamoTable: perimeter-events
+  # Use mock telemetry when the store is empty. Set to false in the cloud and for evaluation.
+  allowMock: true
+  # OpenAI-compatible self-hosted model. Empty means Groq.
+  llmBaseUrl: ""
   resources:
     requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 100Mi }
-    limits: { memory: 384Mi, ephemeral-storage: 500Mi }
+    # The in-memory store keeps every event it receives until the pod restarts, so it needs headroom.
+    limits: { memory: 768Mi, ephemeral-storage: 500Mi }
 
 postgres:
   image: postgres:16-alpine
@@ -35,6 +50,7 @@ postgres:
 # Objects up.sh creates before installing the chart. The chart only references them, so no secret is in git.
 secrets:
   # Keys: POSTGRES_PASSWORD, AUTH_SECRET, GROQ_API_KEY (may be empty: incidents are stored without a draft).
+  # Optional keys: TELEGRAM_BOT_TOKEN, PERIMETER_LLM_API_KEY.
   app: perimeter-app
   # Bearer token Alertmanager sends to the webhook. The BFF reads the same Secret, so both sides always match.
   webhook: perimeter-webhook

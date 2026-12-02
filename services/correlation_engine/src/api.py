@@ -5,18 +5,23 @@ Run from the engine directory:
 """
 
 import dataclasses
-from typing import Annotated, Any, Dict, List, Optional
+import os
+from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from .compressor import DEFAULT_TOKEN_BUDGET, compress
 from .graph import BlastRadiusReport, Direction, ServiceDependencyGraph
+from .ingest.routes import router as ingest_router
 from .llm import GroqClient, LLMClient, generate_draft
 from .mock.fixtures import get_sample_logs, get_sample_metrics, get_sample_trace_spans
 from .router import Service, TeamMember, route_incident
+from .store import Telemetry, get_store, load_telemetry
 
 app = FastAPI(title="Perimeter correlation engine")
+# OTLP/HTTP JSON receivers: POST /v1/traces and /v1/logs, fed by the OpenTelemetry Collector.
+app.include_router(ingest_router)
 
 # Telemetry lists are capped well below what the compressor could process in a few seconds, because the endpoints
 # are not authenticated yet. Extra keys are kept (OpenTelemetry spans carry many attributes).
@@ -66,18 +71,54 @@ class CorrelateRequest(BaseModel):
     )
 
 
+def _mock_allowed() -> bool:
+    return os.getenv("PERIMETER_ALLOW_MOCK", "true").strip().lower() != "false"
+
+
+def _gather_telemetry(
+    spans: Optional[List[Dict[str, Any]]],
+    logs: Optional[List[Dict[str, Any]]],
+    metrics: Optional[List[Dict[str, Any]]],
+    fired_at: Optional[str] = None,
+) -> Tuple[Telemetry, str]:
+    """Fill whatever the request did not send, and say where the data came from.
+
+    Missing lists come from the event store. When the store has no spans, the mock fixtures stand in, unless
+    PERIMETER_ALLOW_MOCK is false. The source is "mock" if any mock data was used, else "request" if the caller
+    sent the spans, else "live".
+    """
+    if spans is not None and logs is not None and metrics is not None:
+        return Telemetry(spans, logs, metrics), "request"
+    fallback = load_telemetry(get_store())
+    source = "live" if spans is None else "request"
+    if not fallback.spans and _mock_allowed():
+        fallback = Telemetry(get_sample_trace_spans(), get_sample_logs(fired_at), get_sample_metrics(fired_at))
+        source = "mock"
+    filled = Telemetry(
+        fallback.spans if spans is None else spans,
+        fallback.logs if logs is None else logs,
+        fallback.metrics if metrics is None else metrics,
+    )
+    return filled, source
+
+
+class CorrelateResponse(BlastRadiusReport):
+    telemetry_source: Literal["request", "live", "mock"]
+
+
 @app.get("/health")
 def health() -> Dict[str, str]:
     return {"status": "ok"}
 
 
 @app.post("/correlate")
-def correlate(request: CorrelateRequest) -> BlastRadiusReport:
+def correlate(request: CorrelateRequest) -> CorrelateResponse:
+    # Only spans matter here, so logs and metrics are passed as empty rather than loaded.
+    telemetry, source = _gather_telemetry(_plain(request.spans), [], [])
     graph = ServiceDependencyGraph()
-    # shortcut: with no spans in the request we use the mock fixtures, because no trace store exists yet; read spans from it when it does.
-    spans = _plain(request.spans)
-    graph.load_spans(spans if spans is not None else get_sample_trace_spans())
-    return graph.get_blast_radius_report(request.service, request.max_depth, request.direction)
+    graph.load_spans(telemetry.spans)
+    report = graph.get_blast_radius_report(request.service, request.max_depth, request.direction)
+    return CorrelateResponse(**report.model_dump(), telemetry_source=source)
 
 
 class DraftRequest(CorrelateRequest):
@@ -99,18 +140,15 @@ def draft(request: DraftRequest, client: Annotated[LLMClient, Depends(llm_client
     """Correlate, build the context, ask the model once and fact-check the answer.
 
     `status` is ok, flagged, rejected or llm_error (see src/llm/draft.py). `draft` is set for ok and flagged only.
+    `telemetry_source` is request, live or mock.
     """
-    plain_spans = _plain(request.spans)
-    spans = plain_spans if plain_spans is not None else get_sample_trace_spans()
+    (spans, logs, metrics), source = _gather_telemetry(
+        _plain(request.spans), _plain(request.logs), _plain(request.metrics), request.fired_at
+    )
     graph = ServiceDependencyGraph()
     graph.load_spans(spans)
     report = graph.get_blast_radius_report(request.service, request.max_depth, request.direction)
     alert = {"alertname": request.alertname, "service": request.service, "fired_at": request.fired_at}
-    # shortcut: logs and metrics fall back to the mock fixtures until the event store exists.
-    plain_logs = _plain(request.logs)
-    logs = plain_logs if plain_logs is not None else get_sample_logs(request.fired_at)
-    plain_metrics = _plain(request.metrics)
-    metrics = plain_metrics if plain_metrics is not None else get_sample_metrics(request.fired_at)
     try:
         context = compress(
             request.incident_id, alert, graph, report.impacted_services, spans, logs, metrics, request.token_budget
@@ -123,6 +161,7 @@ def draft(request: DraftRequest, client: Annotated[LLMClient, Depends(llm_client
         "draft": outcome.draft,
         "validation": dataclasses.asdict(outcome.validation) if outcome.validation else None,
         "error": outcome.error,
+        "telemetry_source": source,
     }
 
 
