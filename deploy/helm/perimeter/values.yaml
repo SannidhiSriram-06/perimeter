@@ -74,7 +74,8 @@ postgres:
     requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 100Mi }
     limits: { memory: 256Mi, ephemeral-storage: 500Mi }
 
-# Objects up.sh creates before installing the chart. The chart only references them, so no secret is in git.
+# Created before the chart is installed: by up.sh on Minikube, and from Vault by External Secrets on EKS
+# (deploy/vault/setup.sh). The chart only references them, so no secret is in git.
 secrets:
   # Keys: POSTGRES_PASSWORD, AUTH_SECRET, GROQ_API_KEY (may be empty: incidents are stored without a draft).
   # Optional keys: TELEGRAM_BOT_TOKEN, PERIMETER_LLM_API_KEY.

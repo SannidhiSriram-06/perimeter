@@ -1,0 +1,13 @@
+# EKS has no default StorageClass. Vault and Prometheus need one for their volumes (EBS CSI driver, from Terraform).
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: perimeter-gp3
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  encrypted: "true"
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete

@@ -1,0 +1,15 @@
+# HashiCorp Vault for the demo cluster (chart hashicorp/vault 0.35.0): one server with a persistent volume.
+# Shortcuts that are not suitable for production: one replica, one unseal key, and HTTP inside the cluster.
+injector:
+  enabled: false
+ui:
+  enabled: false
+server:
+  standalone:
+    enabled: true
+  dataStorage:
+    enabled: true
+    size: 1Gi
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 384Mi }
