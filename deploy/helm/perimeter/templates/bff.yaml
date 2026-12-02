@@ -37,12 +37,13 @@ spec:
         runAsGroup: 1000
       containers:
         - name: bff
-          image: {{ .Values.bff.image }}
+          image: {{ include "perimeter.image" (dict "root" . "name" "bff" "local" .Values.bff.image) }}
           imagePullPolicy: {{ .Values.bff.imagePullPolicy }}
           ports:
             - name: http
               containerPort: 3001
           env:
+            {{- if .Values.postgres.enabled }}
             # Order matters: DATABASE_URL expands $(POSTGRES_PASSWORD), which must be defined before it.
             - name: POSTGRES_PASSWORD
               valueFrom:
@@ -51,6 +52,16 @@ spec:
                   key: POSTGRES_PASSWORD
             - name: DATABASE_URL
               value: postgres://{{ .Values.postgres.user }}:$(POSTGRES_PASSWORD)@perimeter-postgres:5432/{{ .Values.postgres.database }}
+            {{- else }}
+            # The password is passed on its own: a generated RDS password may contain characters that break a URL.
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.app }}
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: postgres://{{ .Values.postgres.user }}@{{ required "database.host is required when postgres is disabled" .Values.database.host }}:{{ .Values.database.port }}/{{ .Values.postgres.database }}
+            {{- end }}
             - name: AUTH_SECRET
               valueFrom:
                 secretKeyRef:
@@ -69,9 +80,12 @@ spec:
               value: {{ .Values.bff.trustProxy | quote }}
             - name: DASHBOARD_URL
               value: {{ .Values.bff.dashboardUrl | quote }}
-            {{- with .Values.bff.databaseCaFile }}
+            {{- if .Values.database.caConfigMap }}
             - name: DATABASE_CA_FILE
-              value: {{ . | quote }}
+              value: /etc/perimeter/db-ca/ca.pem
+            {{- else if .Values.bff.databaseCaFile }}
+            - name: DATABASE_CA_FILE
+              value: {{ .Values.bff.databaseCaFile | quote }}
             {{- end }}
             - name: TELEGRAM_BOT_TOKEN
               valueFrom:
@@ -93,3 +107,13 @@ spec:
             periodSeconds: 10
           resources:
             {{- toYaml .Values.bff.resources | nindent 12 }}
+          {{- if .Values.database.caConfigMap }}
+          volumeMounts:
+            - name: db-ca
+              mountPath: /etc/perimeter/db-ca
+              readOnly: true
+      volumes:
+        - name: db-ca
+          configMap:
+            name: {{ .Values.database.caConfigMap }}
+          {{- end }}

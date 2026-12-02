@@ -188,6 +188,12 @@ jobs:
           push: false
           cache-from: type=gha,scope=test-services
           cache-to: type=gha,scope=test-services,mode=max
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: services/dashboard
+          push: false
+          cache-from: type=gha,scope=dashboard
+          cache-to: type=gha,scope=dashboard,mode=max
 
   dashboard:
     name: Dashboard tests

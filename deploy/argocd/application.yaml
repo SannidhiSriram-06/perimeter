@@ -1,0 +1,40 @@
+# ArgoCD keeps the cluster in step with the Helm chart on main.
+# Do not apply this file directly: apply.sh replaces the REPLACE_ values first.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: perimeter
+  namespace: argocd
+  finalizers:
+    # Deleting the Application also deletes what it created, so terraform destroy is not blocked.
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/SannidhiSriram-06/perimeter.git
+    targetRevision: main
+    path: deploy/helm/perimeter
+    helm:
+      valueFiles:
+        - values-aws.yaml
+      parameters:
+        - name: global.imageRegistry
+          value: REPLACE_IMAGE_REGISTRY
+        - name: global.imageTag
+          value: REPLACE_IMAGE_TAG
+          forceString: true
+        - name: database.host
+          value: REPLACE_DB_HOST
+        - name: engine.awsRegion
+          value: REPLACE_AWS_REGION
+        - name: engine.dynamoTable
+          value: REPLACE_DYNAMO_TABLE
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: perimeter
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

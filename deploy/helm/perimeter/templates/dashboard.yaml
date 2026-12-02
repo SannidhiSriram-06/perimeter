@@ -1,0 +1,58 @@
+{{- if .Values.dashboard.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: perimeter-dashboard
+  labels:
+    app: perimeter-dashboard
+spec:
+  selector:
+    app: perimeter-dashboard
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: perimeter-dashboard
+  labels:
+    app: perimeter-dashboard
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: perimeter-dashboard
+  template:
+    metadata:
+      labels:
+        app: perimeter-dashboard
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+      containers:
+        - name: dashboard
+          image: {{ include "perimeter.image" (dict "root" . "name" "dashboard" "local" .Values.dashboard.image) }}
+          imagePullPolicy: {{ .Values.dashboard.imagePullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            httpGet: { path: /, port: http }
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.dashboard.resources | nindent 12 }}
+{{- end }}
