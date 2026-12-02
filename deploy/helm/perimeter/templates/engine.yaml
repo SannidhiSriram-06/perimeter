@@ -1,3 +1,14 @@
+{{- with .Values.engine.serviceAccountName }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ . }}
+  labels:
+    app: perimeter-engine
+automountServiceAccountToken: false
+---
+{{- end }}
+# ClusterIP only: the engine has no authentication and must never be exposed outside the cluster.
 apiVersion: v1
 kind: Service
 metadata:
@@ -28,7 +39,10 @@ spec:
       labels:
         app: perimeter-engine
     spec:
-      # None of these pods call the Kubernetes API.
+      {{- with .Values.engine.serviceAccountName }}
+      serviceAccountName: {{ . }}
+      {{- end }}
+      # None of these pods call the Kubernetes API. (EKS Pod Identity mounts its own token.)
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -37,7 +51,7 @@ spec:
         runAsGroup: 10001
       containers:
         - name: engine
-          image: {{ .Values.engine.image }}
+          image: {{ include "perimeter.image" (dict "root" . "name" "engine" "local" .Values.engine.image) }}
           imagePullPolicy: {{ .Values.engine.imagePullPolicy }}
           ports:
             - name: http
@@ -49,6 +63,10 @@ spec:
               value: {{ .Values.engine.eventStore | quote }}
             {{- with .Values.engine.mongoUri }}
             - name: MONGO_URI
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.engine.awsRegion }}
+            - name: AWS_REGION
               value: {{ . | quote }}
             {{- end }}
             - name: PERIMETER_DYNAMO_TABLE

@@ -1,0 +1,27 @@
+# Settings for the EKS deployment, on top of values.yaml. Account-specific values (registry, image tag, database
+# host, region) are filled in by deploy/argocd/apply.sh, so nothing about the AWS account is committed.
+
+global:
+  imageRegistry: ""   # <account>.dkr.ecr.<region>.amazonaws.com
+  imageTag: ""        # commit SHA published by .github/workflows/publish.yml
+
+# The database is Amazon RDS, so no PostgreSQL runs in the cluster.
+postgres:
+  enabled: false
+  user: perimeter
+  database: perimeter_db
+
+database:
+  host: ""            # terraform output db_address
+  caConfigMap: perimeter-db-ca
+
+dashboard:
+  enabled: true
+
+engine:
+  # Terraform grants this service account access to the DynamoDB table (EKS Pod Identity).
+  serviceAccountName: perimeter-engine
+  awsRegion: ap-south-1
+  eventStore: dynamodb
+  dynamoTable: perimeter-events
+  allowMock: false

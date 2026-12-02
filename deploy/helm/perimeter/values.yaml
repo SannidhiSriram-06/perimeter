@@ -2,6 +2,27 @@
 # Resource names are fixed (not release-prefixed) because Alertmanager is configured with the BFF's
 # in-cluster address (deploy/k8s/values/prometheus-values.yaml).
 
+# When imageRegistry is set, images are <registry>/perimeter/<name>:<imageTag> instead of the local names below.
+global:
+  imageRegistry: ""
+  imageTag: ""
+
+# Used only when postgres.enabled is false.
+database:
+  host: ""
+  port: 5432
+  # ConfigMap holding the database CA bundle (key ca.pem), mounted into the BFF for verified TLS.
+  caConfigMap: ""
+
+# Built only for the cluster deployment; locally the dashboard runs with Vite.
+dashboard:
+  enabled: false
+  image: perimeter/dashboard:dev
+  imagePullPolicy: IfNotPresent
+  resources:
+    requests: { cpu: 10m, memory: 32Mi, ephemeral-storage: 50Mi }
+    limits: { memory: 96Mi, ephemeral-storage: 200Mi }
+
 bff:
   image: perimeter/bff:dev
   imagePullPolicy: IfNotPresent
@@ -23,6 +44,10 @@ engine:
   imagePullPolicy: IfNotPresent
   port: 8000
   llmModel: openai/gpt-oss-120b
+  # Service account to run as. Empty uses the namespace default. On EKS it carries the DynamoDB permission.
+  serviceAccountName: ""
+  # AWS region for the DynamoDB client. Empty outside AWS.
+  awsRegion: ""
   # Telemetry store: memory, mongo or dynamodb.
   eventStore: memory
   # Used when eventStore is mongo.
@@ -39,6 +64,8 @@ engine:
     limits: { memory: 768Mi, ephemeral-storage: 500Mi }
 
 postgres:
+  # false when the database is external (Amazon RDS).
+  enabled: true
   image: postgres:16-alpine
   user: perimeter
   database: perimeter_db
