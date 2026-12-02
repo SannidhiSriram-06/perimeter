@@ -17,50 +17,57 @@ Self-hosted incident correlation and on-call routing for Kubernetes. Perimeter t
 
 ```mermaid
 flowchart LR
+    Svc[Services] -->|OTLP traces and logs| OTel[OTel Collector]
+    OTel --> Store[Event store]
     Prom[Prometheus alert] --> BFF[Alert webhook<br/>BFF]
-    OTel[OpenTelemetry spans] --> Graph[Blast-radius BFS]
+    BFF --> Graph[Blast-radius BFS]
+    Store --> Graph
     Graph --> Comp[Signal compressor]
-    BFF --> Comp
+    Store --> Comp
     Comp --> LLM[LLM draft]
     LLM --> Check[Fact checker]
     Check --> Dash[Dashboard review]
-    Router[On-call router] --> Tele[Telegram]
+    Router[On-call router] -.-> Tele[Telegram]
 
     classDef built fill:#dcfce7,stroke:#16a34a,color:#14532d
     classDef planned fill:#f1f5f9,stroke:#64748b,stroke-dasharray:4 3,color:#334155
-    class BFF,Graph,Comp,LLM,Check,Dash,Router built
+    class Svc,OTel,Store,BFF,Graph,Comp,LLM,Check,Dash,Router built
     class Tele planned
 ```
 
-Green components exist in the repository today and run end to end on mock telemetry. The dashboard covers draft review, the team directory and a team incident view; the on-call router scores and pairs responders but is not yet wired into the alert flow. Grey components are planned (Telegram paging of real incidents). See [docs/design/Event_Store_Design.md](docs/design/Event_Store_Design.md) for the planned event store.
+Green components are in the repository. Grey ones are planned: the router scores and pairs responders but is not yet
+called by the alert flow, and no incident is paged. The event store is in memory by default, with MongoDB and
+DynamoDB backends (see [docs/design/Event_Store_Design.md](docs/design/Event_Store_Design.md)).
+
+On AWS the same pieces run on EKS: RDS PostgreSQL for incidents and users, DynamoDB for events, images from ECR,
+deployment by ArgoCD and secrets from Vault through External Secrets.
 
 ## Status
 
-Last updated 2026-11-23 (`main` @ `a58fff1`). Everything the engine reasons about is still **mock telemetry**: there is no trace store or event store yet, so benchmark "passes" are mock against mock and are not accuracy results.
+Last updated 2026-12-02. The engine now works from **live telemetry** when the store has spans, and says so in
+`telemetry_source` (`live`, `request` or `mock`). It falls back to mock data only while `PERIMETER_ALLOW_MOCK` is not
+`false`. **No accuracy numbers have been measured yet**: benchmark results so far are mock against mock.
 
 | Component | Status |
 | :--- | :--- |
 | Service dependency graph and BFS blast radius (upstream, downstream, both) | Built, tested |
-| Mock OpenTelemetry spans, logs, metrics and alert fixtures | Built |
-| Alert webhook (BFF): secret-protected, calls the engine, stores incidents, starts the draft | Built, tested. Known gaps: no de-duplication or resolve handling, no retry |
-| Correlation engine HTTP API (`POST /correlate`, `POST /draft`, `POST /route`, `GET /health`) | Built, tested. No auth on engine endpoints |
-| Signal compressor (rank evidence, trim to a token budget) | Built, tested. Runs on fixture logs and metrics |
-| LLM root-cause draft and fact-checking validator | Built, tested; run against Groq (`openai/gpt-oss-120b`, needs `GROQ_API_KEY`). Claim text is rendered from the checked fields. Free-tier rate limits can leave an incident without a draft |
+| OTLP/HTTP JSON ingest and event store (memory, MongoDB, DynamoDB) | Built, tested. Memory store never evicts; DynamoDB reads scan the table; not run against AWS |
+| Live telemetry end to end (test services, collector, engine) | Verified on Minikube |
+| Alert webhook (BFF): secret-protected, calls the engine, stores incidents, starts the draft | Built, tested. No de-duplication, resolve handling or retry yet |
+| Correlation engine HTTP API | Built, tested. No auth on engine endpoints, so it is never exposed outside the cluster |
+| Signal compressor, LLM root-cause draft and fact-checking validator | Built, tested; run against Groq (`openai/gpt-oss-120b`, needs `GROQ_API_KEY`) |
 | On-call router: scoring, mixed-seniority pairing, `POST /route` | Built, tested. Not yet called by the alert flow |
-| IAM login (scrypt) and role-scoped Team Directory API (BFF) | Built, tested against Postgres |
-| Incidents API (list, edit and finalize a draft) and services API | Built, tested |
-| Evaluation results API (admin) | Built |
-| PostgreSQL schema, seed data and incident-review migration | Built |
-| Docker images and a full local Compose stack (Postgres, engine, BFF) | Built; `./scripts/demo.sh` passes |
-| Minikube: Prometheus, Alertmanager, Grafana, OTel Collector, plus the BFF, engine and a dev Postgres via the `perimeter` Helm chart | Built. End-to-end alert delivery in the cluster not verified; no Prometheus alert rules yet |
+| Telegram paging | Test sender only (`scripts/telegram_hello.py`) |
+| IAM login, role-scoped team directory, incidents and services APIs | Built, tested against Postgres |
+| React dashboard | Built, tested. No admin incident list or blast-radius graph yet |
+| PostgreSQL schema, migrations and RDS setup script | Built; migrations tested on new and existing databases |
+| Six instrumented test services (traces, logs, `/metrics`) and load generator | Built |
+| Prometheus alert rules for the test services | Written; not yet confirmed to fire in a chaos run |
+| Chaos scenarios, benchmark and LLM scorers, harness, end-to-end timer | Built; no live results yet |
 | CI: tests with coverage gate, lint, security scans, image builds | Built |
-| Chaos scenarios, ground truth, benchmark scorer, execution harness | Built; only the offline dry-run has produced results. A live run was attempted and stopped (see [the report](docs/evaluation/Live_Chaos_Execution_Report.md)) |
-| Six instrumented test microservices and load generator | Built |
-| React dashboard: login, role guards, evaluation results, draft edit-and-finalize, team directory and leave, team incident view | Built, tested. No admin incident list or blast-radius graph yet; the review page is reached by URL |
-| Telegram bot | Test sender only (`scripts/telegram_hello.py`); paging of real incidents is planned |
-| Raw event store (MongoDB design merged) and event fetcher | Planned (design only) |
-| Live chaos run feeding real spans to the engine; measured accuracy | Planned |
-| Terraform, ArgoCD, Vault, ECR, RDS and DynamoDB deployment | Planned |
+| Terraform for AWS | Written and validated; not applied |
+| Image publishing to ECR, ArgoCD, AWS Helm values | Written, checked locally; not run against AWS |
+| Vault and External Secrets | Tested on Minikube; not run on EKS |
 
 ## Quick start
 
@@ -129,7 +136,7 @@ npm run build
 
 ```
 services/
-  correlation_engine/   Python (FastAPI): graph + BFS (src/graph), compressor (src/compressor), LLM draft + validator (src/llm), on-call router (src/router), mock telemetry (src/mock), HTTP API (src/api.py), tests, Dockerfile
+  correlation_engine/   Python (FastAPI): ingest (src/ingest), event store (src/store), graph + BFS (src/graph), compressor (src/compressor), LLM draft + validator (src/llm), on-call router (src/router), mock telemetry (src/mock), HTTP API (src/api.py), tests, Dockerfile
   bff-server/           Node.js: alert webhook (src/alerts), IAM login (src/auth), Team Directory (src/teams), incidents (src/incidents), services (src/services), evaluation (src/evaluation), tests, Dockerfile
   dashboard/            React + Vite + TypeScript: login, role guards, admin (directory, evaluation, draft review) and team pages, tests
   test-services/        Six instrumented FastAPI services and a load generator for chaos runs
@@ -139,9 +146,12 @@ evaluation/
   run_chaos.py          Chaos execution harness (dry-run works offline; live mode needs a cluster)
 deploy/
   docker-compose.yml    Local stack: PostgreSQL, correlation engine, BFF
-  db/init.sql           Schema and dev seed data
-  k8s/                  Minikube bootstrap (up.sh, Helm values, test services)
-  helm/perimeter/       Helm chart: BFF, engine and dev Postgres for Minikube
+  db/                   Schema, migrations, dev seed data and RDS setup script
+  k8s/                  Minikube bootstrap (up.sh, Helm values, alert rules, test services)
+  helm/perimeter/       Helm chart: BFF, engine, dev Postgres; dashboard and AWS values
+  terraform/            AWS infrastructure: VPC, EKS, RDS, DynamoDB, ECR, IAM
+  argocd/               GitOps application and publishing notes
+  vault/                Vault, External Secrets and setup script
 docs/
   llm-output-schema.md  Contract between the model, the validator and the dashboard
   router-scoring.md     On-call router scoring spec
