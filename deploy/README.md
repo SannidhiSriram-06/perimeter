@@ -131,6 +131,7 @@ kubectl create namespace perimeter
 ```bash
 helm repo add hashicorp https://helm.releases.hashicorp.com
 helm repo add external-secrets https://charts.external-secrets.io
+deploy/vault/tls.sh                            # certificate Vault serves HTTPS with
 helm upgrade --install vault hashicorp/vault --version 0.35.0 -n vault --create-namespace -f deploy/vault/values.yaml
 helm upgrade --install external-secrets external-secrets/external-secrets --version 2.15.0 \
   -n external-secrets --create-namespace --wait

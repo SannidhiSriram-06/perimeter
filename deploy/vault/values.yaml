@@ -1,12 +1,38 @@
-# HashiCorp Vault for the demo cluster (chart hashicorp/vault 0.35.0): one server with a persistent volume.
-# Shortcuts that are not suitable for production: one replica, one unseal key, and HTTP inside the cluster.
+# HashiCorp Vault for the demo cluster (chart hashicorp/vault 0.35.0): one server with a persistent volume, serving
+# HTTPS with the certificate from tls.sh.
+# Shortcuts that are not suitable for production: one replica, one unseal key, and a self-made CA.
+global:
+  tlsDisable: false
 injector:
   enabled: false
 ui:
   enabled: false
 server:
+  volumes:
+    - name: tls
+      secret:
+        secretName: vault-tls
+        defaultMode: 0440
+  volumeMounts:
+    - name: tls
+      mountPath: /vault/tls
+      readOnly: true
+  # Lets the vault command inside the pod verify the server.
+  extraEnvironmentVars:
+    VAULT_CACERT: /vault/tls/ca.crt
   standalone:
     enabled: true
+    config: |
+      ui = false
+      listener "tcp" {
+        address         = "[::]:8200"
+        cluster_address = "[::]:8201"
+        tls_cert_file   = "/vault/tls/tls.crt"
+        tls_key_file    = "/vault/tls/tls.key"
+      }
+      storage "file" {
+        path = "/vault/data"
+      }
   dataStorage:
     enabled: true
     size: 1Gi

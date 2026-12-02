@@ -2,7 +2,7 @@
 # Initialises and unseals Vault, stores Perimeter's secrets in it, and has External Secrets create the Kubernetes
 # Secrets perimeter-app and perimeter-webhook. Safe to re-run: it also unseals Vault after a restart.
 #
-# Install first: Vault (chart hashicorp/vault with values.yaml) and the External Secrets Operator.
+# Install first: tls.sh, then Vault (chart hashicorp/vault with values.yaml) and the External Secrets Operator.
 #
 # Secrets come from the environment and are never written to the repository or passed as command arguments:
 #   POSTGRES_PASSWORD      Default: the RDS master password, read from AWS Secrets Manager.
@@ -22,7 +22,10 @@ APP_NS="${APP_NS:-perimeter}"
 INIT_FILE="${INIT_FILE:-$HOME/.perimeter/vault-init.json}"
 TF_DIR="${TF_DIR:-$ROOT/deploy/terraform}"
 
-json_field() { python3 -c 'import json, sys; d = json.load(sys.stdin); v = d[sys.argv[1]]; print(v[0] if isinstance(v, list) else v)' "$1"; }
+json_field() {
+  local field="$1"
+  python3 -c 'import json, sys; d = json.load(sys.stdin); v = d[sys.argv[1]]; print(v[0] if isinstance(v, list) else v)' "$field"
+}
 in_pod() { kubectl -n "$VAULT_NS" exec -i vault-0 -- "$@"; }
 
 kubectl -n "$VAULT_NS" wait --for=jsonpath='{.status.phase}'=Running pod/vault-0 --timeout=180s >/dev/null
@@ -101,7 +104,11 @@ print(json.dumps({k: os.environ.get(k, "") for k in keys}))
 fi
 
 kubectl create namespace "$APP_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-sed "s|http://vault.vault.svc:8200|http://vault.$VAULT_NS.svc:8200|" "$HERE/external-secrets.yaml" |
+# External Secrets verifies Vault with this CA. Only the public certificate is copied.
+kubectl -n "$VAULT_NS" get secret vault-tls -o jsonpath='{.data.ca\.crt}' | base64 --decode |
+  kubectl -n "$APP_NS" create configmap vault-ca --from-file=ca.crt=/dev/stdin --dry-run=client -o yaml |
+  kubectl -n "$APP_NS" apply -f - >/dev/null
+sed "s|https://vault.vault.svc:8200|https://vault.$VAULT_NS.svc:8200|" "$HERE/external-secrets.yaml" |
   kubectl -n "$APP_NS" apply -f -
 kubectl -n "$APP_NS" wait --for=condition=Ready externalsecret/perimeter-app externalsecret/perimeter-webhook --timeout=120s
 echo "Kubernetes Secrets perimeter-app and perimeter-webhook are in sync with Vault."
