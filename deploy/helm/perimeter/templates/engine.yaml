@@ -45,6 +45,26 @@ spec:
           env:
             - name: PERIMETER_LLM_MODEL
               value: {{ .Values.engine.llmModel | quote }}
+            - name: PERIMETER_EVENT_STORE
+              value: {{ .Values.engine.eventStore | quote }}
+            {{- with .Values.engine.mongoUri }}
+            - name: MONGO_URI
+              value: {{ . | quote }}
+            {{- end }}
+            - name: PERIMETER_DYNAMO_TABLE
+              value: {{ .Values.engine.dynamoTable | quote }}
+            - name: PERIMETER_ALLOW_MOCK
+              value: {{ .Values.engine.allowMock | quote }}
+            {{- with .Values.engine.llmBaseUrl }}
+            - name: PERIMETER_LLM_BASE_URL
+              value: {{ . | quote }}
+            {{- end }}
+            - name: PERIMETER_LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.app }}
+                  key: PERIMETER_LLM_API_KEY
+                  optional: true
             - name: GROQ_API_KEY
               valueFrom:
                 secretKeyRef:

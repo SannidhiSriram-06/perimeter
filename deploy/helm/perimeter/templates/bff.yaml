@@ -67,6 +67,18 @@ spec:
               value: {{ .Values.bff.corsOrigin | quote }}
             - name: TRUST_PROXY
               value: {{ .Values.bff.trustProxy | quote }}
+            - name: DASHBOARD_URL
+              value: {{ .Values.bff.dashboardUrl | quote }}
+            {{- with .Values.bff.databaseCaFile }}
+            - name: DATABASE_CA_FILE
+              value: {{ . | quote }}
+            {{- end }}
+            - name: TELEGRAM_BOT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.app }}
+                  key: TELEGRAM_BOT_TOKEN
+                  optional: true
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

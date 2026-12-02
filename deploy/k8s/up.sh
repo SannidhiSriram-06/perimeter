@@ -33,7 +33,8 @@ kubectl -n "$NS" get secret perimeter-app >/dev/null 2>&1 ||
   kubectl -n "$NS" create secret generic perimeter-app \
     --from-literal=POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
     --from-literal=AUTH_SECRET="$(openssl rand -hex 32)" \
-    --from-literal=GROQ_API_KEY="${GROQ_API_KEY:-}"
+    --from-literal=GROQ_API_KEY="${GROQ_API_KEY:-}" \
+    --from-literal=TELEGRAM_BOT_TOKEN="${TELEGRAM_BOT_TOKEN:-}"
 
 # Schema and dev seed for the in-cluster PostgreSQL. It runs only when the volume is empty (first start).
 kubectl -n "$NS" create configmap perimeter-db-init --from-file=init.sql="$ROOT/deploy/db/init.sql" \
@@ -53,6 +54,14 @@ helm upgrade --install perimeter-otel-collector open-telemetry/opentelemetry-col
 minikube image build -t perimeter/bff:dev "$ROOT/services/bff-server"
 minikube image build -t perimeter/engine:dev "$ROOT/services/correlation_engine"
 helm upgrade --install perimeter "$ROOT/deploy/helm/perimeter" --namespace "$NS" --wait --timeout 5m
+# init.sql runs only on an empty volume, so bring an existing database up to date. Migrations are safe to repeat.
+kubectl -n "$NS" rollout status statefulset/perimeter-postgres --timeout=120s
+for migration in "$ROOT"/deploy/db/migrations/*.sql; do
+  # Single quotes on purpose: the variables are the Postgres container's own.
+  # shellcheck disable=SC2016
+  kubectl -n "$NS" exec -i perimeter-postgres-0 -- \
+    sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q' < "$migration"
+done
 kubectl -n "$NS" rollout restart deploy/perimeter-bff deploy/perimeter-engine
 kubectl -n "$NS" rollout status deploy/perimeter-engine --timeout=120s
 kubectl -n "$NS" rollout status deploy/perimeter-bff --timeout=120s

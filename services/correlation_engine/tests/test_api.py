@@ -1,11 +1,24 @@
 """Tests for the HTTP interface (POST /correlate, GET /health)."""
 
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
 from src.api import app
+from src.store import reset_store_cache
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _empty_store(monkeypatch: pytest.MonkeyPatch):
+    """Every test starts with a new, empty in-memory event store and mock data allowed."""
+    monkeypatch.delenv("PERIMETER_EVENT_STORE", raising=False)
+    monkeypatch.delenv("PERIMETER_ALLOW_MOCK", raising=False)
+    reset_store_cache()
+    yield
+    reset_store_cache()
 
 
 def test_health() -> None:
@@ -180,3 +193,102 @@ def test_extra_span_attributes_are_kept() -> None:
     ]
     res = client.post("/correlate", json={"service": "a", "spans": spans})
     assert res.status_code == 200 and res.json()["impacted_services"] == ["a", "b"]
+
+
+# --- Live telemetry ------------------------------------------------------------------------------------
+
+
+def _resource_spans(service: str, span_id: str, parent_id: str, status: int | None = 200, timed: bool = True) -> dict:
+    end = time.time_ns() - 1_000_000_000
+    span = {"traceId": "a" * 32, "spanId": span_id, "parentSpanId": parent_id, "name": "call"}
+    span["endTimeUnixNano"] = str(end)
+    if timed:
+        span["startTimeUnixNano"] = str(end - 200_000_000)
+    if status is not None:
+        span["attributes"] = [{"key": "http.status_code", "value": {"intValue": str(status)}}]
+    return {
+        "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": service}}]},
+        "scopeSpans": [{"spans": [span]}],
+    }
+
+
+def _ingest_live_trace() -> None:
+    """web -> checkout-service -> ledger. `ledger` exists in no mock fixture, so seeing it proves live data was used."""
+    body = {
+        "resourceSpans": [
+            _resource_spans("web", "1" * 16, ""),
+            _resource_spans("checkout-service", "2" * 16, "1" * 16),
+            _resource_spans("ledger", "3" * 16, "2" * 16, status=None, timed=False),
+        ]
+    }
+    assert client.post("/v1/traces", json=body).json() == {"accepted": 3}
+
+
+def test_ingest_routes_are_mounted() -> None:
+    assert client.post("/v1/traces", json={"resourceSpans": []}).status_code == 200
+    assert client.post("/v1/logs", json={"resourceLogs": []}).status_code == 200
+
+
+def test_correlate_uses_ingested_spans_and_says_live() -> None:
+    before = client.post("/correlate", json={"service": "checkout-service"}).json()
+    _ingest_live_trace()
+    after = client.post("/correlate", json={"service": "checkout-service"}).json()
+    assert before["telemetry_source"] == "mock"
+    assert after["telemetry_source"] == "live"
+    assert after["impacted_services"] == ["checkout-service", "ledger"]
+
+
+def test_correlate_labels_posted_spans_as_request() -> None:
+    spans = [{"span_id": "a", "service_name": "web"}]
+    assert client.post("/correlate", json={"service": "web", "spans": spans}).json()["telemetry_source"] == "request"
+
+
+def test_correlate_never_uses_mock_when_it_is_not_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PERIMETER_ALLOW_MOCK", "false")
+    body = client.post("/correlate", json={"service": "checkout-service"}).json()
+    assert body["impacted_services"] == []
+    assert body["telemetry_source"] == "live"
+
+
+def test_draft_uses_ingested_telemetry_and_says_live() -> None:
+    _ingest_live_trace()
+    scripted = _draft_client("not json")
+    try:
+        body = client.post("/draft", json={"incident_id": "i", "service": "checkout-service"}).json()
+    finally:
+        app.dependency_overrides.clear()
+    context = scripted.calls[0][1]
+    assert body["telemetry_source"] == "live"
+    assert "ledger" in context
+    assert "log-bn-01" not in context and "met-bn-01" not in context
+
+
+def test_draft_says_mock_when_the_store_is_empty() -> None:
+    _draft_client(_good_draft)
+    try:
+        body = client.post("/draft", json={"incident_id": "inc-1", "service": "checkout-service"}).json()
+    finally:
+        app.dependency_overrides.clear()
+    assert body["telemetry_source"] == "mock"
+
+
+def test_draft_says_mock_when_posted_spans_are_topped_up_with_mock_logs() -> None:
+    _draft_client(_good_draft)
+    spans = [{"span_id": "a", "service_name": "checkout-service"}]
+    try:
+        body = client.post("/draft", json={"incident_id": "i", "service": "checkout-service", "spans": spans}).json()
+    finally:
+        app.dependency_overrides.clear()
+    assert body["telemetry_source"] == "mock"
+
+
+def test_draft_says_request_when_all_telemetry_was_posted() -> None:
+    _draft_client(_good_draft)
+    spans = [{"span_id": "a", "service_name": "checkout-service"}]
+    try:
+        body = client.post(
+            "/draft", json={"incident_id": "i", "service": "checkout-service", "spans": spans, "logs": [], "metrics": []}
+        ).json()
+    finally:
+        app.dependency_overrides.clear()
+    assert body["telemetry_source"] == "request"
