@@ -650,3 +650,24 @@ def test_secondary_only_fallback_paths():
     assert r3.secondary_responder is not None and r3.secondary_responder.user_id == "sj1"
 
 
+def test_api_route_custom_admin_fields(client: TestClient):
+    """POST /route accepts custom admin_user_id, admin_name, and admin_telegram_chat_id."""
+    response = client.post(
+        "/route",
+        json={
+            "alert_service_id": "checkout-service",
+            "blast_radius": ["checkout-service"],
+            "members": [],
+            "admin_user_id": "99999",
+            "admin_name": "Custom Admin",
+            "admin_telegram_chat_id": "chat_custom_admin",
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["fallback_level"] == 3
+    assert data["primary_responder"]["user_id"] == "99999"
+    assert data["primary_responder"]["name"] == "Custom Admin"
+    assert data["primary_responder"]["telegram_chat_id"] == "chat_custom_admin"
+
+

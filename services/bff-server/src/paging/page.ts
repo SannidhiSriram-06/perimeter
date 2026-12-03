@@ -53,18 +53,24 @@ export async function fetchRouteReport(
   services: DirectoryService[],
   members: DirectoryMember[],
   engineToken?: string,
+  admin?: { userId?: string; name?: string; telegramChatId?: string },
 ): Promise<RouteReport> {
   const baseUrl = engineUrl.replace(/\/+$/, '');
+  const payload: Record<string, unknown> = {
+    alert_service_id: incident.alertServiceId,
+    blast_radius: incident.blastRadius,
+    incident_id: incident.id,
+    services,
+    members,
+  };
+  if (admin?.userId) payload.admin_user_id = admin.userId;
+  if (admin?.name) payload.admin_name = admin.name;
+  if (admin?.telegramChatId) payload.admin_telegram_chat_id = admin.telegramChatId;
+
   const res = await fetch(`${baseUrl}/route`, {
     method: 'POST',
     headers: engineHeaders(engineToken),
-    body: JSON.stringify({
-      alert_service_id: incident.alertServiceId,
-      blast_radius: incident.blastRadius,
-      incident_id: incident.id,
-      services,
-      members,
-    }),
+    body: JSON.stringify(payload),
     signal: AbortSignal.timeout(ENGINE_TIMEOUT_MS),
   });
   if (!res.ok) {

@@ -203,6 +203,9 @@ class RouteRequest(BaseModel):
     members: Optional[List[TeamMemberItem]] = Field(
         default=None, max_length=MAX_ITEMS, description="Optional custom team directory"
     )
+    admin_user_id: Optional[str] = Field(default=None, min_length=1, max_length=50)
+    admin_name: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    admin_telegram_chat_id: Optional[str] = Field(default=None, max_length=100)
 
 
 @app.post("/route", dependencies=[Depends(require_engine_token)])
@@ -237,6 +240,14 @@ def route(request: RouteRequest) -> Dict[str, Any]:
             for m in request.members
         ]
 
+    admin_kwargs: Dict[str, Any] = {}
+    if request.admin_user_id is not None:
+        admin_kwargs["admin_user_id"] = request.admin_user_id
+    if request.admin_name is not None:
+        admin_kwargs["admin_name"] = request.admin_name
+    if request.admin_telegram_chat_id is not None:
+        admin_kwargs["admin_telegram_chat_id"] = request.admin_telegram_chat_id
+
     report = route_incident(
         alert_service_id=request.alert_service_id,
         blast_radius=request.blast_radius or [],
@@ -245,6 +256,7 @@ def route(request: RouteRequest) -> Dict[str, Any]:
         services=custom_services,
         members=custom_members,
         incident_id=request.incident_id,
+        **admin_kwargs,
     )
 
     return dataclasses.asdict(report)
