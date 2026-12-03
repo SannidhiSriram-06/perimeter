@@ -5,6 +5,7 @@ import { AddressInfo } from 'node:net';
 import { Pool } from 'pg';
 import { loadRoutingDirectory } from '../paging/directory';
 import { pageResponders } from '../paging/page';
+import { createTelegramSender } from '../paging/telegram';
 
 const listen = (server: Server) =>
   new Promise<string>((resolve) =>
@@ -349,6 +350,47 @@ describe('pageResponders', () => {
       );
     } finally {
       logged.mock.restore();
+    }
+  });
+});
+
+describe('createTelegramSender', () => {
+  test('returns skipped when TELEGRAM_BOT_TOKEN is empty', async () => {
+    const send = createTelegramSender('');
+    assert.equal(await send('chat_101', 'hello'), 'skipped');
+  });
+
+  test('sends message via Telegram Bot API and never logs token on failure', async () => {
+    const secretToken = '999999:SECRET_TEST_TOKEN';
+    let mode: 'ok' | 'fail' = 'ok';
+    const received: Array<{ url?: string; body: Record<string, unknown> }> = [];
+    const tgServer = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        received.push({ url: req.url, body: JSON.parse(raw) as Record<string, unknown> });
+        res.writeHead(mode === 'ok' ? 200 : 500).end('{}');
+      });
+    });
+    const baseUrl = await listen(tgServer);
+    const errors: string[] = [];
+    const logged = mock.method(console, 'error', (...args: unknown[]) => {
+      errors.push(args.map(String).join(' '));
+    });
+
+    try {
+      const send = createTelegramSender(secretToken, baseUrl);
+      assert.equal(await send('chat_101', 'Incident alert'), 'sent');
+      assert.equal(received.length, 1);
+      assert.equal(received[0].url, `/bot${secretToken}/sendMessage`);
+      assert.deepEqual(received[0].body, { chat_id: 'chat_101', text: 'Incident alert' });
+
+      mode = 'fail';
+      assert.equal(await send('chat_101', 'Incident alert'), 'failed');
+      assert.equal(errors.some((e) => e.includes(secretToken)), false);
+    } finally {
+      logged.mock.restore();
+      tgServer.close();
     }
   });
 });
