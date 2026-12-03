@@ -44,7 +44,7 @@ it('shows each service with its state taken from open incidents', async () => {
   expect(screen.getByRole('cell', { name: 'No open incident' })).toBeInTheDocument();
 });
 
-it('lists the rota for a team member and says nobody is paged', async () => {
+it('lists the rota for a team member and says how paging works', async () => {
   vi.stubGlobal('fetch', vi.fn((url: string) =>
     url.endsWith('/members')
       ? json({ members: [{ user_id: '100101', name: 'Dev Dave', seniority: 'mid', skills: [], on_call_status: true, is_on_leave: true }] })
@@ -53,5 +53,6 @@ it('lists the rota for a team member and says nobody is paged', async () => {
   renderAt('/team/on-call', 'team_member');
   expect(await screen.findByText('Dev Dave')).toBeInTheDocument();
   expect(screen.getByText('On leave')).toBeInTheDocument();
-  expect(screen.getByText(/does not page anyone yet/i)).toBeInTheDocument();
+  expect(screen.getByText(/pages responders on Telegram when a new incident opens/i)).toBeInTheDocument();
+  expect(screen.queryByText(/does not page anyone/i)).not.toBeInTheDocument();
 });
