@@ -467,4 +467,64 @@ describe('PATCH /api/v1/incidents/:id/draft — edit and finalize draft', { skip
     assert.equal(data.incident.status, 'final');
     assert.equal(data.incident.reviewed_draft.hypothesis.summary, 'Admin overriding finalized incident draft');
   });
+
+  test('11. Concurrent draft edits in separate fields do not overwrite each other', async () => {
+    const token = await getToken('100101');
+    const row = await pool.query<{ id: string }>(
+      `INSERT INTO incidents (title, status, alert_service_id, blast_radius, root_cause_draft)
+       VALUES ('Test: Concurrent draft edit', 'open', 'checkout-service', '["checkout-service"]'::jsonb, $1)
+       RETURNING id`,
+      [initialRootCauseDraft]
+    );
+    const incId = row.rows[0].id;
+    created.push(incId);
+
+    const [resA, resB] = await Promise.all([
+      patchDraft(incId, { hypothesis: { summary: 'Concurrent hypothesis edit' } }, token),
+      patchDraft(incId, { postmortem: { impact: 'Concurrent postmortem edit' } }, token),
+    ]);
+    assert.equal(resA.status, 200);
+    assert.equal(resB.status, 200);
+
+    const dbRow = await pool.query<{ reviewed_draft: { hypothesis?: { summary?: string }; postmortem?: { impact?: string } } }>(
+      'SELECT reviewed_draft FROM incidents WHERE id = $1',
+      [incId]
+    );
+    assert.equal(dbRow.rows[0].reviewed_draft.hypothesis?.summary, 'Concurrent hypothesis edit');
+    assert.equal(dbRow.rows[0].reviewed_draft.postmortem?.impact, 'Concurrent postmortem edit');
+  });
+
+  test('12. Draft PATCH acquires FOR UPDATE row lock and sees committed finalization instead of overwriting', async () => {
+    const token = await getToken('100101');
+    const row = await pool.query<{ id: string }>(
+      `INSERT INTO incidents (title, status, alert_service_id, blast_radius, root_cause_draft)
+       VALUES ('Test: Row lock on finalize race', 'open', 'checkout-service', '["checkout-service"]'::jsonb, $1)
+       RETURNING id`,
+      [initialRootCauseDraft]
+    );
+    const incId = row.rows[0].id;
+    created.push(incId);
+
+    const locker = await pool.connect();
+    try {
+      await locker.query('BEGIN');
+      await locker.query('SELECT id FROM incidents WHERE id = $1 FOR UPDATE', [incId]);
+
+      const pendingEdit = patchDraft(
+        incId,
+        { hypothesis: { summary: 'Should be rejected after lock releases' } },
+        token
+      );
+      await new Promise((r) => setTimeout(r, 80));
+
+      await locker.query("UPDATE incidents SET status = 'final', finalized_at = now() WHERE id = $1", [incId]);
+      await locker.query('COMMIT');
+
+      const res = await pendingEdit;
+      assert.equal(res.status, 409);
+    } finally {
+      await locker.query('ROLLBACK').catch(() => undefined);
+      locker.release();
+    }
+  });
 });

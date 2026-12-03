@@ -235,123 +235,124 @@ export function incidentsRouter(pool: Pool): Router {
         return res.status(400).json({ error: 'Bad Request', message: validationError });
       }
 
-      // Check incident existence and ownership
-      const { rows } = await pool.query<{
-        id: string;
-        title: string;
-        status: string;
-        alert_service_id: string | null;
-        blast_radius: unknown;
-        root_cause_draft: string | null;
-        reviewed_draft: unknown;
-        reviewed_by: string | null;
-        reviewed_at: Date | null;
-        finalized_at: Date | null;
-        service_name: string | null;
-        owning_team_id: string | null;
-      }>(
-        `SELECT
-          i.id,
-          i.title,
-          i.status,
-          i.alert_service_id,
-          i.blast_radius,
-          i.root_cause_draft,
-          i.reviewed_draft,
-          i.reviewed_by,
-          i.reviewed_at,
-          i.finalized_at,
-          i.created_at,
-          s.name AS service_name,
-          s.owning_team_id
-        FROM incidents i
-        LEFT JOIN services s ON s.id = i.alert_service_id
-        WHERE i.id = $1`,
-        [id]
-      );
+      const client = await pool.connect();
+      let committed = false;
+      try {
+        await client.query('BEGIN');
 
-      if (rows.length === 0) {
-        return res.status(404).json({ error: 'Not Found', message: 'Incident not found' });
-      }
+        // Lock the incident row so concurrent edits serialize rather than overwriting each other.
+        const { rows } = await client.query<{
+          id: string;
+          title: string;
+          status: string;
+          alert_service_id: string | null;
+          blast_radius: unknown;
+          root_cause_draft: string | null;
+          reviewed_draft: unknown;
+          reviewed_by: string | null;
+          reviewed_at: Date | null;
+          finalized_at: Date | null;
+          service_name: string | null;
+          owning_team_id: string | null;
+        }>(
+          `SELECT ${incidentColumns('i')}
+          FROM incidents i
+          LEFT JOIN services s ON s.id = i.alert_service_id
+          WHERE i.id = $1
+          FOR UPDATE OF i`,
+          [id]
+        );
 
-      const incident = rows[0];
-
-      // Authorization checks
-      if (user.role === 'team_member') {
-        if (!incident.owning_team_id || incident.owning_team_id !== user.teamId) {
-          return res.status(403).json({ error: 'Forbidden', message: 'You do not have permission to edit this incident' });
+        if (rows.length === 0) {
+          return notFound(res);
         }
-        if (incident.status === 'final' || incident.finalized_at !== null) {
-          return res.status(409).json({ error: 'Conflict', message: 'Incident has already been finalized' });
-        }
-      }
 
-      // Preserve original root_cause_draft; merge user edits into reviewed_draft
-      let baseDraft: Record<string, unknown> = {};
-      if (incident.reviewed_draft) {
-        baseDraft =
-          typeof incident.reviewed_draft === 'string'
-            ? (JSON.parse(incident.reviewed_draft) as Record<string, unknown>)
-            : (incident.reviewed_draft as Record<string, unknown>);
-      } else if (incident.root_cause_draft) {
-        try {
-          const parsed = JSON.parse(incident.root_cause_draft) as Record<string, unknown>;
-          if (parsed.draft && typeof parsed.draft === 'object') {
-            baseDraft = parsed.draft as Record<string, unknown>;
-          } else {
-            baseDraft = parsed;
+        const incident = rows[0];
+
+        // Authorization checks
+        if (user.role === 'team_member') {
+          if (!incident.owning_team_id || incident.owning_team_id !== user.teamId) {
+            return res.status(403).json({ error: 'Forbidden', message: 'You do not have permission to edit this incident' });
           }
-        } catch {
-          baseDraft = {};
+          if (incident.status === 'final' || incident.finalized_at !== null) {
+            return res.status(409).json({ error: 'Conflict', message: 'Incident has already been finalized' });
+          }
         }
-      }
 
-      const body = req.body as {
-        hypothesis?: Record<string, unknown>;
-        postmortem?: Record<string, unknown>;
-        finalize?: boolean;
-      };
+        // Preserve original root_cause_draft; merge user edits into reviewed_draft
+        let baseDraft: Record<string, unknown> = {};
+        if (incident.reviewed_draft) {
+          baseDraft =
+            typeof incident.reviewed_draft === 'string'
+              ? (JSON.parse(incident.reviewed_draft) as Record<string, unknown>)
+              : (incident.reviewed_draft as Record<string, unknown>);
+        } else if (incident.root_cause_draft) {
+          try {
+            const parsed = JSON.parse(incident.root_cause_draft) as Record<string, unknown>;
+            if (parsed.draft && typeof parsed.draft === 'object') {
+              baseDraft = parsed.draft as Record<string, unknown>;
+            } else {
+              baseDraft = parsed;
+            }
+          } catch {
+            baseDraft = {};
+          }
+        }
 
-      const updatedReviewedDraft: Record<string, unknown> = { ...baseDraft };
-
-      if (body.hypothesis !== undefined) {
-        updatedReviewedDraft.hypothesis = {
-          ...((baseDraft.hypothesis as Record<string, unknown> | undefined) ?? {}),
-          ...body.hypothesis,
+        const body = req.body as {
+          hypothesis?: Record<string, unknown>;
+          postmortem?: Record<string, unknown>;
+          finalize?: boolean;
         };
+
+        const updatedReviewedDraft: Record<string, unknown> = { ...baseDraft };
+
+        if (body.hypothesis !== undefined) {
+          updatedReviewedDraft.hypothesis = {
+            ...((baseDraft.hypothesis as Record<string, unknown> | undefined) ?? {}),
+            ...body.hypothesis,
+          };
+        }
+
+        if (body.postmortem !== undefined) {
+          updatedReviewedDraft.postmortem = {
+            ...((baseDraft.postmortem as Record<string, unknown> | undefined) ?? {}),
+            ...body.postmortem,
+          };
+        }
+
+        const now = new Date();
+        const isFinalize = body.finalize === true;
+        const nextStatus = isFinalize ? 'final' : incident.status;
+        const nextFinalizedAt = isFinalize ? now : incident.finalized_at;
+
+        const updateResult = await client.query(
+          `WITH updated AS (
+            UPDATE incidents
+            SET
+              reviewed_draft = $1::jsonb,
+              reviewed_by = $2,
+              reviewed_at = $3,
+              status = $4,
+              finalized_at = $5
+            WHERE id = $6
+            RETURNING *
+          )
+          SELECT ${incidentColumns('u')}
+          FROM updated u
+          LEFT JOIN services s ON s.id = u.alert_service_id`,
+          [JSON.stringify(updatedReviewedDraft), user.id, now, nextStatus, nextFinalizedAt, id]
+        );
+
+        await client.query('COMMIT');
+        committed = true;
+        return res.json({ incident: updateResult.rows[0] });
+      } finally {
+        if (!committed) {
+          await client.query('ROLLBACK').catch(() => undefined);
+        }
+        client.release();
       }
-
-      if (body.postmortem !== undefined) {
-        updatedReviewedDraft.postmortem = {
-          ...((baseDraft.postmortem as Record<string, unknown> | undefined) ?? {}),
-          ...body.postmortem,
-        };
-      }
-
-      const now = new Date();
-      const isFinalize = body.finalize === true;
-      const nextStatus = isFinalize ? 'final' : incident.status;
-      const nextFinalizedAt = isFinalize ? now : incident.finalized_at;
-
-      const updateResult = await pool.query(
-        `WITH updated AS (
-          UPDATE incidents
-          SET
-            reviewed_draft = $1::jsonb,
-            reviewed_by = $2,
-            reviewed_at = $3,
-            status = $4,
-            finalized_at = $5
-          WHERE id = $6
-          RETURNING *
-        )
-        SELECT ${incidentColumns('u')}
-        FROM updated u
-        LEFT JOIN services s ON s.id = u.alert_service_id`,
-        [JSON.stringify(updatedReviewedDraft), user.id, now, nextStatus, nextFinalizedAt, id]
-      );
-
-      return res.json({ incident: updateResult.rows[0] });
     })
   );
 
