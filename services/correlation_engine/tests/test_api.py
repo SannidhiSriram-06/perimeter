@@ -15,7 +15,9 @@ client = TestClient(app)
 def _empty_store(monkeypatch: pytest.MonkeyPatch):
     """Every test starts with a new, empty in-memory event store and mock data allowed."""
     monkeypatch.delenv("PERIMETER_EVENT_STORE", raising=False)
-    monkeypatch.delenv("PERIMETER_ALLOW_MOCK", raising=False)
+    monkeypatch.setenv("PERIMETER_ALLOW_MOCK", "true")
+    monkeypatch.delenv("PERIMETER_ENGINE_TOKEN", raising=False)
+    monkeypatch.delenv("PERIMETER_LLM_BASE_URL", raising=False)
     reset_store_cache()
     yield
     reset_store_cache()

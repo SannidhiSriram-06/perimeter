@@ -1,6 +1,8 @@
-"""LLM clients: the Groq API wrapper and a scripted stand-in for tests and the demo pipeline."""
+"""LLM clients: Groq, any self-hosted OpenAI-compatible server, and a scripted stand-in for tests."""
 
+import json
 import os
+import urllib.request
 from typing import Any, Callable, List, Optional, Protocol, Tuple, Union
 
 from .schema import strict_json_schema
@@ -73,6 +75,50 @@ def _describe(err: Exception) -> str:
     """The error text, plus how long Groq says to wait when a rate limit was hit."""
     retry_after = getattr(getattr(err, "response", None), "headers", {}).get("retry-after")
     return f"{err} (retry after {retry_after}s)" if retry_after else str(err)
+
+
+# A model on local hardware can be much slower than Groq; the BFF gives up after 60 seconds.
+SELF_HOSTED_TIMEOUT_SECONDS = 55
+
+
+class OpenAICompatibleClient:
+    """Calls `<base_url>/chat/completions` (Ollama, vLLM, llama.cpp), so incident context stays on your own network."""
+
+    def __init__(self, base_url: str, model: Optional[str] = None, api_key: Optional[str] = None) -> None:
+        if not base_url.lower().startswith(("http://", "https://")):
+            raise ValueError("PERIMETER_LLM_BASE_URL must be an http(s) URL")
+        self.url = base_url.rstrip("/") + "/chat/completions"
+        self.model = model or os.environ.get("PERIMETER_LLM_MODEL", DEFAULT_MODEL)
+        self.api_key = api_key or os.environ.get("PERIMETER_LLM_API_KEY")
+
+    def complete(self, system: str, user: str) -> str:
+        payload = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "temperature": 0,
+            "max_tokens": MAX_COMPLETION_TOKENS,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "root_cause_draft", "strict": True, "schema": strict_json_schema()},
+            },
+        }
+        headers = {"content-type": "application/json"}
+        if self.api_key:
+            headers["authorization"] = f"Bearer {self.api_key}"
+        request = urllib.request.Request(self.url, data=json.dumps(payload).encode(), headers=headers, method="POST")
+        try:
+            # The scheme was checked in __init__ and the URL comes from the operator, not from a request.
+            with urllib.request.urlopen(request, timeout=SELF_HOSTED_TIMEOUT_SECONDS) as response:  # nosec B310
+                choice = json.load(response)["choices"][0]
+            finish_reason = choice.get("finish_reason")
+            content = choice["message"].get("content")
+        except Exception as err:
+            raise LLMError(f"self-hosted model call failed: {err}") from err
+        if finish_reason == "length":
+            raise LLMError("response was cut off at max_tokens")
+        if not content:
+            raise LLMError("response contained no content")
+        return content
 
 
 class ScriptedClient:

@@ -1,6 +1,6 @@
 import { Incident } from '../../api/incidents';
 import { ParsedIncidentDraft, ValidatedClaim } from '../../api/team';
-import { PostmortemList, Status } from '../../components/ui';
+import { MockDataWarning, PostmortemList, Status, UncheckedNote } from '../../components/ui';
 
 interface IncidentDetailPanelProps {
   readonly incident: Incident;
@@ -64,6 +64,7 @@ function PostmortemSection({ postmortem }: { readonly postmortem?: ParsedInciden
       {postmortem.impact && <p>Impact: {postmortem.impact}</p>}
       <PostmortemList title="Contributing factors" items={postmortem.contributing_factors} />
       <PostmortemList title="Next steps" items={postmortem.next_steps} />
+      <UncheckedNote />
     </div>
   );
 }
@@ -107,6 +108,8 @@ export default function IncidentDetailPanel({ incident, draft }: Readonly<Incide
         <h2 id="incident-detail-heading">{incident.title}</h2>
         <p>Read-only</p>
       </div>
+
+      <MockDataWarning source={incident.telemetry_source} />
 
       <HypothesisSection hypothesis={draft?.hypothesis} />
 

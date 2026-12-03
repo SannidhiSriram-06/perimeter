@@ -41,6 +41,12 @@ export interface DraftBody {
   postmortem?: Postmortem;
 }
 
+export interface PageRecord {
+  name: string;
+  role: string;
+  status: 'sent' | 'failed' | 'skipped';
+}
+
 export interface Incident {
   id: string;
   title: string;
@@ -57,6 +63,11 @@ export interface Incident {
   created_at: string;
   service_name: string | null;
   owning_team_id: string | null;
+  // Sent by the incident list; the draft-save response does not repeat them.
+  resolved_at?: string | null;
+  /** "mock" when the blast radius or the draft was built from sample data. */
+  telemetry_source?: 'live' | 'request' | 'mock' | null;
+  pages?: PageRecord[];
 }
 
 /** Body of PATCH /api/v1/incidents/:id/draft. At least one key is required by the server. */

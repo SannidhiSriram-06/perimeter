@@ -4,6 +4,13 @@ import { wrap } from '../http';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Resolve time, mock marker and who was paged, listed with each incident. */
+const operationalColumns = (alias: string) => `${alias}.resolved_at,
+  ${alias}.telemetry_source,
+  (SELECT COALESCE(json_agg(json_build_object('name', COALESCE(usr.name, p.user_id), 'role', p.role, 'status', p.status) ORDER BY p.id), '[]')
+     FROM incident_pages p LEFT JOIN users usr ON usr.id = p.user_id
+    WHERE p.incident_id = ${alias}.id) AS pages`;
+
 const incidentColumns = (alias: string) => `${alias}.id,
   ${alias}.title,
   ${alias}.status,
@@ -15,6 +22,7 @@ const incidentColumns = (alias: string) => `${alias}.id,
   ${alias}.reviewed_at,
   ${alias}.finalized_at,
   ${alias}.created_at,
+  ${operationalColumns(alias)},
   s.name AS service_name,
   s.owning_team_id`;
 
@@ -337,20 +345,7 @@ export function incidentsRouter(pool: Pool): Router {
           WHERE id = $6
           RETURNING *
         )
-        SELECT
-          u.id,
-          u.title,
-          u.status,
-          u.alert_service_id,
-          u.blast_radius,
-          u.root_cause_draft,
-          u.reviewed_draft,
-          u.reviewed_by,
-          u.reviewed_at,
-          u.finalized_at,
-          u.created_at,
-          s.name AS service_name,
-          s.owning_team_id
+        SELECT ${incidentColumns('u')}
         FROM updated u
         LEFT JOIN services s ON s.id = u.alert_service_id`,
         [JSON.stringify(updatedReviewedDraft), user.id, now, nextStatus, nextFinalizedAt, id]

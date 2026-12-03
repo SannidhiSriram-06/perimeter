@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { fetchIncidents, type Incident } from '../../api/incidents';
+import { MockDataWarning } from '../../components/ui';
 import EditDraftPanel from './EditDraftPanel';
 
 /**
@@ -36,8 +37,10 @@ export default function ReviewPage() {
       {state === 'ready' && incident && (
         <>
           <h1>{incident.title}</h1>
+          <MockDataWarning source={incident.telemetry_source} />
           <p className="note">your edits live beside the original draft. the original is never overwritten.</p>
-          <EditDraftPanel incident={incident} onSaved={setIncident} />
+          {/* The save response does not repeat every list field (such as telemetry_source), so merge it. */}
+          <EditDraftPanel incident={incident} onSaved={(saved) => setIncident({ ...incident, ...saved })} />
         </>
       )}
     </section>

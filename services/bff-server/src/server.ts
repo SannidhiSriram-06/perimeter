@@ -29,6 +29,13 @@ export function start() {
     webhookSecret,
     corsOrigins: process.env.CORS_ORIGIN?.split(',').map((o) => o.trim()).filter(Boolean),
     trustProxy: Number(process.env.TRUST_PROXY ?? 0) || 0,
+    engineToken: process.env.PERIMETER_ENGINE_TOKEN || undefined,
+    paging: {
+      botToken: process.env.TELEGRAM_BOT_TOKEN || undefined,
+      defaultChatId: process.env.TELEGRAM_DEFAULT_CHAT_ID || undefined,
+      dashboardUrl: process.env.DASHBOARD_URL || undefined,
+      apiUrl: process.env.TELEGRAM_API_URL || undefined,
+    },
   });
   const server = app.listen(PORT, () => {
     console.log(`Perimeter BFF server running on port ${PORT}`);

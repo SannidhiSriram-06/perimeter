@@ -11,20 +11,21 @@ from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from .auth import require_engine_token
 from .compressor import DEFAULT_TOKEN_BUDGET, compress
 from .graph import BlastRadiusReport, Direction, ServiceDependencyGraph
 from .ingest.routes import router as ingest_router
-from .llm import GroqClient, LLMClient, generate_draft
+from .llm import GroqClient, LLMClient, OpenAICompatibleClient, generate_draft
 from .mock.fixtures import get_sample_logs, get_sample_metrics, get_sample_trace_spans
 from .router import Service, TeamMember, route_incident
 from .store import Telemetry, get_store, load_telemetry
 
 app = FastAPI(title="Perimeter correlation engine")
 # OTLP/HTTP JSON receivers: POST /v1/traces and /v1/logs, fed by the OpenTelemetry Collector.
-app.include_router(ingest_router)
+app.include_router(ingest_router, dependencies=[Depends(require_engine_token)])
 
-# Telemetry lists are capped well below what the compressor could process in a few seconds, because the endpoints
-# are not authenticated yet. Extra keys are kept (OpenTelemetry spans carry many attributes).
+# Telemetry lists are capped well below what the compressor could process in a few seconds, because authentication
+# is optional (see src/auth.py). Extra keys are kept (OpenTelemetry spans carry many attributes).
 MAX_ITEMS = 2_000
 
 
@@ -72,7 +73,7 @@ class CorrelateRequest(BaseModel):
 
 
 def _mock_allowed() -> bool:
-    return os.getenv("PERIMETER_ALLOW_MOCK", "true").strip().lower() != "false"
+    return os.getenv("PERIMETER_ALLOW_MOCK", "false").strip().lower() == "true"
 
 
 def _gather_telemetry(
@@ -83,8 +84,8 @@ def _gather_telemetry(
 ) -> Tuple[Telemetry, str]:
     """Fill whatever the request did not send, and say where the data came from.
 
-    Missing lists come from the event store. When the store has no spans, the mock fixtures stand in, unless
-    PERIMETER_ALLOW_MOCK is false. The source is "mock" if any mock data was used, else "request" if the caller
+    Missing lists come from the event store. When the store has no spans, the mock fixtures stand in only if
+    PERIMETER_ALLOW_MOCK is true. The source is "mock" if any mock data was used, else "request" if the caller
     sent the spans, else "live".
     """
     if spans is not None and logs is not None and metrics is not None:
@@ -111,7 +112,7 @@ def health() -> Dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/correlate")
+@app.post("/correlate", dependencies=[Depends(require_engine_token)])
 def correlate(request: CorrelateRequest) -> CorrelateResponse:
     # Only spans matter here, so logs and metrics are passed as empty rather than loaded.
     telemetry, source = _gather_telemetry(_plain(request.spans), [], [])
@@ -132,10 +133,11 @@ class DraftRequest(CorrelateRequest):
 
 
 def llm_client() -> LLMClient:
-    return GroqClient()
+    base_url = os.getenv("PERIMETER_LLM_BASE_URL", "").strip()
+    return OpenAICompatibleClient(base_url) if base_url else GroqClient()
 
 
-@app.post("/draft", responses={422: {"description": "token_budget is too small for the blast radius and trace edges"}})
+@app.post("/draft", dependencies=[Depends(require_engine_token)], responses={422: {"description": "token_budget is too small for the blast radius and trace edges"}})
 def draft(request: DraftRequest, client: Annotated[LLMClient, Depends(llm_client)]) -> Dict[str, Any]:
     """Correlate, build the context, ask the model once and fact-check the answer.
 
@@ -203,7 +205,7 @@ class RouteRequest(BaseModel):
     )
 
 
-@app.post("/route")
+@app.post("/route", dependencies=[Depends(require_engine_token)])
 def route(request: RouteRequest) -> Dict[str, Any]:
     """Scores candidate responders and assigns optimal primary and secondary responders."""
     custom_services = None

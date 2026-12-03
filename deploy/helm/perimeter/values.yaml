@@ -54,8 +54,8 @@ engine:
   mongoUri: ""
   # Used when eventStore is dynamodb.
   dynamoTable: perimeter-events
-  # Use mock telemetry when the store is empty. Set to false in the cloud and for evaluation.
-  allowMock: true
+  # Use mock sample telemetry when the store is empty. Incidents built this way are marked as mock.
+  allowMock: false
   # OpenAI-compatible self-hosted model. Empty means Groq.
   llmBaseUrl: ""
   resources:
@@ -78,7 +78,7 @@ postgres:
 # (deploy/vault/setup.sh). The chart only references them, so no secret is in git.
 secrets:
   # Keys: POSTGRES_PASSWORD, AUTH_SECRET, GROQ_API_KEY (may be empty: incidents are stored without a draft).
-  # Optional keys: TELEGRAM_BOT_TOKEN, PERIMETER_LLM_API_KEY.
+  # Optional keys: TELEGRAM_BOT_TOKEN, TELEGRAM_DEFAULT_CHAT_ID, PERIMETER_LLM_API_KEY, PERIMETER_ENGINE_TOKEN.
   app: perimeter-app
   # Bearer token Alertmanager sends to the webhook. The BFF reads the same Secret, so both sides always match.
   webhook: perimeter-webhook

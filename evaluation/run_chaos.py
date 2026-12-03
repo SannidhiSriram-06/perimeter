@@ -233,6 +233,15 @@ def delete_chaos_manifest(manifest_path: Path, namespace: str = "perimeter-test"
     subprocess.run(cmd, check=False, capture_output=True, text=True)
 
 
+def _engine_headers() -> dict[str, str]:
+    """JSON headers, plus the engine's bearer token when PERIMETER_ENGINE_TOKEN is set."""
+    token = os.environ.get("PERIMETER_ENGINE_TOKEN", "").strip()
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
 def execute_pipeline_live_with_source(
     origin_service: str,
     direction: str = "both",
@@ -251,7 +260,7 @@ def execute_pipeline_live_with_source(
     req = urllib.request.Request(
         endpoint,
         data=payload,
-        headers={"Content-Type": "application/json"},
+        headers=_engine_headers(),
         method="POST",
     )
 

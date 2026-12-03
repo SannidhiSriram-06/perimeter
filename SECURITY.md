@@ -47,7 +47,7 @@ Perimeter is designed for data-sovereign environments (BFSI, government, healthc
 ## Known limitations
 
 - `deploy/db/init.sql` seeds demo users that all share the public password `perimeter-dev`. Never load it into a shared or production database.
-- The correlation engine API has no authentication and does not cap request size; keep it on an internal network. `/draft` spends the model quota of whoever can reach it.
+- The correlation engine requires a bearer token only when `PERIMETER_ENGINE_TOKEN` is set; keep it on an internal network either way. Without the token, `/draft` spends the model quota of whoever can reach it.
 - Tokens cannot be revoked before they expire, and rate-limit counters are per process.
 - The BFF sets no security headers and sends `X-Powered-By: Express`.
 - Container images have not been scanned for vulnerabilities; Python and npm dependencies are audited in CI.

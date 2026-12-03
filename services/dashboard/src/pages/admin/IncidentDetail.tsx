@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { fetchIncidents, parseIncidentDetails, type Incident, type ParsedIncidentDetails } from '../../api/incidents';
 import { TowerRow } from '../../components/art';
 import { isFinal, reportState } from '../../components/reportState';
-import { PostmortemList, Status, teamName, useTeams } from '../../components/ui';
+import { MockDataWarning, PostmortemList, Status, teamName, UncheckedNote, useTeams } from '../../components/ui';
 
 function BlastRadius({ services, details }: Readonly<{ services: string[]; details: ParsedIncidentDetails }>) {
   const path = details.hypothesis?.cascade_path ?? [];
@@ -108,8 +108,36 @@ function Postmortem({ details }: Readonly<{ details: ParsedIncidentDetails }>) {
           {postmortem.impact && <p>Impact: {postmortem.impact}</p>}
           <PostmortemList title="Contributing factors" items={postmortem.contributing_factors} />
           <PostmortemList title="Next steps" items={postmortem.next_steps} />
+          <UncheckedNote />
         </div>
       ) : <p>No postmortem is available.</p>}
+    </section>
+  );
+}
+
+const PAGE_STATES = {
+  sent: { tone: 'ok', label: 'Message sent' },
+  failed: { tone: 'warn', label: 'Delivery failed' },
+  skipped: { tone: 'pending', label: 'Not sent' },
+} as const;
+
+function Paged({ pages = [] }: Readonly<{ pages?: Incident['pages'] }>) {
+  return (
+    <section className="card">
+      <h2 className="eyebrow">Paged on Telegram</h2>
+      {pages.length === 0 ? <p className="muted">Nobody has been paged.</p> : (
+        <ul className="rows">
+          {pages.map((page, i) => (
+            <li key={`${page.name}-${i}`} className="split">
+              <div>
+                <span>{page.name}</span>
+                <span className="sub muted">{page.role}</span>
+              </div>
+              <Status tone={PAGE_STATES[page.status].tone}>{PAGE_STATES[page.status].label}</Status>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -131,10 +159,12 @@ function Rail({ incident }: Readonly<{ incident: Incident }>) {
         <h2 className="eyebrow">Trail</h2>
         <dl>
           <div><dt>Incident created</dt><dd>{when(incident.created_at)}</dd></div>
+          {incident.resolved_at && <div><dt>Alert resolved</dt><dd>{when(incident.resolved_at)}</dd></div>}
           {incident.reviewed_at && <div><dt>Last edited</dt><dd>{when(incident.reviewed_at)}</dd></div>}
           {incident.finalized_at && <div><dt>Finalized</dt><dd>{when(incident.finalized_at)}</dd></div>}
         </dl>
       </section>
+      <Paged pages={incident.pages} />
     </aside>
   );
 }
@@ -161,6 +191,8 @@ function IncidentContent({ incident }: Readonly<{ incident: Incident }>) {
           </Link>
         </div>
       </header>
+
+      <MockDataWarning source={incident.telemetry_source} />
 
       {details.status === 'flagged' && (
         <div role="alert" className="banner">

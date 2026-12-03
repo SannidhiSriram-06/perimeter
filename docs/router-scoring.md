@@ -99,7 +99,7 @@ Before calculating numerical scores, the router applies hard boolean filters:
    - **Rule:** Any member with `is_on_leave = true` is **immediately excluded** ($Score = 0$).
    - **Rationale:** Paging an engineer on vacation or medical leave violates on-call safety, causes alert delays, and increases Mean Time to Acknowledge (MTTA).
 2. **Notification Capability (`telegram_chat_id IS NULL` or empty):**
-   - **Rule:** Members without a registered Telegram chat ID cannot receive automated alerts and are filtered out of the active dispatch list with a log warning.
+   - **Rule:** Members without a registered Telegram chat ID cannot receive automated alerts and are filtered out of the active dispatch list. The BFF also records a page as `skipped` when the stored ID is not numeric (the seed data uses placeholders). Set real IDs in the dashboard's team directory.
 3. **Active Membership:**
    - **Rule:** Must belong to an active team involved in the incident topology.
 
