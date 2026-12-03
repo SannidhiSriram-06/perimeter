@@ -2,7 +2,7 @@
 
 Brings up Prometheus, Alertmanager, Grafana and the OpenTelemetry Collector in Minikube, deploys Perimeter itself (the BFF, the correlation engine and a dev PostgreSQL, from the Helm chart in `deploy/helm/perimeter`), then sends sample spans through the collector.
 
-Alertmanager sends firing alerts to the BFF webhook (`perimeter-bff.perimeter.svc.cluster.local:3001`) with a bearer token from the `perimeter-webhook` secret. The BFF reads the same secret as `WEBHOOK_SECRET`, so the two always match.
+Alertmanager sends alerts labelled `perimeter: "true"` to the BFF webhook (`perimeter-bff.perimeter.svc.cluster.local:3001`) with a bearer token from the `perimeter-webhook` secret. The BFF reads the same secret as `WEBHOOK_SECRET`, so the two always match.
 
 What the script does for Perimeter: it creates a `perimeter-app` secret once (random database password and `AUTH_SECRET`, plus `GROQ_API_KEY` if set in your shell), loads `deploy/db/init.sql` into a ConfigMap, builds `perimeter/bff:dev` and `perimeter/engine:dev` into Minikube, installs the chart and waits for the pods. No secret is stored in git. The database is a **dev** PostgreSQL with the dev seed (every seeded user has the password `perimeter-dev`), so do not expose it outside your machine.
 
@@ -42,7 +42,7 @@ The script is safe to re-run. It starts Minikube if it's stopped, installs or up
 ```bash
 kubectl -n perimeter port-forward svc/perimeter-monitoring-kube-alertmanager 9093:9093 &
 curl -s -X POST http://localhost:9093/api/v2/alerts -H 'content-type: application/json' \
-  -d '[{"labels":{"alertname":"CheckoutServiceHighLatency","service":"checkout-service","severity":"critical"}}]'
+  -d '[{"labels":{"alertname":"CheckoutServiceHighLatency","service":"checkout-service","severity":"critical","perimeter":"true"}}]'
 ```
 
 After about 10 seconds (the route's `group_wait`) Alertmanager posts to the BFF. Check that an incident was stored:
@@ -66,7 +66,7 @@ minikube stop
 ## Notes
 
 - The sample job uses `telemetrygen`, not a real instrumented service. Replace it with the test microservices once they exist.
-- `deploy/k8s/alerts/` contains the `ServiceMonitor` (`perimeter-test-services`) and `PrometheusRule` (`perimeter-test-service-alerts`) with `release: perimeter-monitoring` for the test microservices (`TestServiceDown`, `TestServiceHighLatency`, `TestServiceHighErrorRate`, `TestServiceHighCPU`), each carrying a `service` label routed to Alertmanager.
+- `deploy/k8s/alerts/` contains the `ServiceMonitor` (`perimeter-test-services`) and `PrometheusRule` (`perimeter-test-service-alerts`) with `release: perimeter-monitoring` for the test microservices (`TestServiceDown`, `TestServiceHighLatency`, `TestServiceHighErrorRate`, `TestServiceHighCPU`), each carrying a `service` label and `perimeter: "true"`. Alertmanager forwards only alerts with that label to Perimeter, so add it to any new rule that should open an incident.
 - The collector exports spans to its debug log only. Choose a trace backend before the demo.
 - The engine still builds its graph from the mock fixtures, so the blast radius in the stored incident comes from mock data, not from the sample spans.
 - Chart versions (kube-prometheus-stack, OpenTelemetry Collector) and the collector image tag are pinned in `up.sh` and `values/otel-collector-values.yaml`. Bump them deliberately.
