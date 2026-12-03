@@ -142,3 +142,8 @@ Executed against a local Minikube cluster (`minikube v1.39.0`, Kubernetes `v1.37
 | `chaos-sc-03-recommendation-engine-noise` | `recommendation-engine` | `live` | 0.00 | 0.00 | 0.00 | 0/1 (0%) | FAIL |
 
 Raw results are committed in `docs/evaluation/results/`.
+
+### Observed Failures & Limits
+
+1. **Empty `found_services` (`0.00` Precision/Recall)**: In Run 1, all 4 scenarios queried `perimeter-engine` (`telemetry_source: "live"`) after the 5-second fault propagation wait, but `found_services` was `[]`. The test-service pods were still starting/restarting after image build, and 5 seconds was insufficient for OTLP spans to propagate through the collector into the engine's event store.
+2. **Repeat Runs 2 & 3 Blocked by Chaos Mesh Webhook Timeout**: Runs 2 and 3 failed during `kubectl apply` of `01-pod-kill-payment-gateway.yaml` because `chaos-mesh-controller-manager.chaos-mesh.svc:443/mutate-chaos-mesh-org-v1alpha1-podchaos` timed out (`context deadline exceeded`).
