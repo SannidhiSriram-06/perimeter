@@ -135,6 +135,54 @@ describe('GET /api/v1/incidents — team-scoped visibility', { skip: skipWithout
     assert.ok('reviewed_at' in first, 'reviewed_at must be present in response');
     assert.ok('finalized_at' in first, 'finalized_at must be present in response');
   });
+
+  test('GET /incidents/:id returns 401 without token', async () => {
+    const res = await fetch(`${base}/api/v1/incidents/${created[0]}`);
+    assert.equal(res.status, 401);
+  });
+
+  test('GET /incidents/:id lets admin read any incident and owning team member read their own', async () => {
+    const adminToken = await tokenFor('10001');
+    const adminRes = await fetch(`${base}/api/v1/incidents/${created[0]}`, {
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(adminRes.status, 200);
+    const adminBody = (await adminRes.json()) as { incident: { id: string; owning_team_id: string } };
+    assert.equal(adminBody.incident.id, created[0]);
+    assert.equal(adminBody.incident.owning_team_id, 'team-payments');
+
+    const adminNullRes = await fetch(`${base}/api/v1/incidents/${created[2]}`, {
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(adminNullRes.status, 200);
+    const adminNullBody = (await adminNullRes.json()) as { incident: { id: string; alert_service_id: string | null } };
+    assert.equal(adminNullBody.incident.id, created[2]);
+    assert.equal(adminNullBody.incident.alert_service_id, null);
+
+    const memberRes = await fetch(`${base}/api/v1/incidents/${created[0]}`, {
+      headers: { authorization: `Bearer ${await tokenFor('100101')}` },
+    });
+    assert.equal(memberRes.status, 200);
+    const memberBody = (await memberRes.json()) as { incident: { id: string } };
+    assert.equal(memberBody.incident.id, created[0]);
+  });
+
+  test('GET /incidents/:id returns 404 for unknown or malformed incident ID', async () => {
+    const adminToken = await tokenFor('10001');
+    const unknownRes = await fetch(`${base}/api/v1/incidents/00000000-0000-0000-0000-000000000000`, {
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(unknownRes.status, 404);
+    const unknownBody = (await unknownRes.json()) as { error: string };
+    assert.equal(unknownBody.error, 'Not Found');
+
+    const badUuidRes = await fetch(`${base}/api/v1/incidents/not-a-uuid`, {
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(badUuidRes.status, 404);
+    const badUuidBody = (await badUuidRes.json()) as { error: string };
+    assert.equal(badUuidBody.error, 'Not Found');
+  });
 });
 
 describe('PATCH /api/v1/incidents/:id/draft — edit and finalize draft', { skip: skipWithoutDb }, () => {

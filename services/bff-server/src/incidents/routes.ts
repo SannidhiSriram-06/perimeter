@@ -4,6 +4,23 @@ import { wrap } from '../http';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const incidentColumns = (alias: string) => `${alias}.id,
+  ${alias}.title,
+  ${alias}.status,
+  ${alias}.alert_service_id,
+  ${alias}.blast_radius,
+  ${alias}.root_cause_draft,
+  ${alias}.reviewed_draft,
+  ${alias}.reviewed_by,
+  ${alias}.reviewed_at,
+  ${alias}.finalized_at,
+  ${alias}.created_at,
+  s.name AS service_name,
+  s.owning_team_id`;
+
+const notFound = (res: Response) =>
+  res.status(404).json({ error: 'Not Found', message: 'Incident not found' });
+
 function validateDraftPatch(body: unknown): string | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return 'Request body must be a JSON object';
@@ -139,40 +156,14 @@ export function incidentsRouter(pool: Pool): Router {
       const result =
         user.role === 'admin'
           ? await pool.query(
-              `SELECT
-                i.id,
-                i.title,
-                i.status,
-                i.alert_service_id,
-                i.blast_radius,
-                i.root_cause_draft,
-                i.reviewed_draft,
-                i.reviewed_by,
-                i.reviewed_at,
-                i.finalized_at,
-                i.created_at,
-                s.name AS service_name,
-                s.owning_team_id
+              `SELECT ${incidentColumns('i')}
               FROM incidents i
               LEFT JOIN services s ON s.id = i.alert_service_id
               ORDER BY i.created_at DESC
               LIMIT 100`
             )
           : await pool.query(
-              `SELECT
-                i.id,
-                i.title,
-                i.status,
-                i.alert_service_id,
-                i.blast_radius,
-                i.root_cause_draft,
-                i.reviewed_draft,
-                i.reviewed_by,
-                i.reviewed_at,
-                i.finalized_at,
-                i.created_at,
-                s.name AS service_name,
-                s.owning_team_id
+              `SELECT ${incidentColumns('i')}
               FROM incidents i
               JOIN services s ON s.id = i.alert_service_id
               WHERE s.owning_team_id = $1
@@ -182,6 +173,39 @@ export function incidentsRouter(pool: Pool): Router {
             );
 
       return res.json({ incidents: result.rows });
+    })
+  );
+
+  // GET /api/v1/incidents/:id: Single incident detail.
+  // Team members receive 404 (not 403) for other teams' or unowned incidents to prevent UUID enumeration.
+  router.get(
+    '/incidents/:id',
+    wrap(async (req: Request, res: Response) => {
+      const user = req.user!;
+      const { id } = req.params;
+
+      if (!UUID_REGEX.test(id)) {
+        return notFound(res);
+      }
+
+      const { rows } = await pool.query<{ owning_team_id: string | null }>(
+        `SELECT ${incidentColumns('i')}
+        FROM incidents i
+        LEFT JOIN services s ON s.id = i.alert_service_id
+        WHERE i.id = $1`,
+        [id]
+      );
+
+      if (rows.length === 0) {
+        return notFound(res);
+      }
+
+      const incident = rows[0];
+      if (user.role !== 'admin' && (!incident.owning_team_id || incident.owning_team_id !== user.teamId)) {
+        return notFound(res);
+      }
+
+      return res.json({ incident });
     })
   );
 
