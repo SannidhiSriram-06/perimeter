@@ -1,7 +1,7 @@
 # Perimeter On-Call Router Scoring Specification
 
 **Author:** Vivek Sana (On-Call Router and Bot Lead)  
-**Status:** Draft / Ready for Review  
+**Status:** Implemented (`POST /route` + BFF `pageResponders` integration)  
 **Reviewer:** @SannidhiSriram-06 (Lead, Cloud and AI)  
 **Target Module:** `services/correlation_engine/src/router/`  
 
