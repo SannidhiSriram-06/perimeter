@@ -551,3 +551,102 @@ def test_member_keyed_by_user_id_and_team_id():
     assert report.secondary_responder is not None
     assert report.secondary_responder.user_id == "50002"
 
+
+def test_fallback_two_primary_juniors_cotriage():
+    """When primary team has >=2 juniors and no seniors anywhere, two juniors co-triage."""
+    members = [
+        TeamMember("j1", "team-payments", "Junior One", "mid", ["payments"], "chat_j1", False, True),
+        TeamMember("j2", "team-payments", "Junior Two", "junior", ["python"], "chat_j2", False, False),
+    ]
+    report = route_incident("checkout-service", blast_radius=["checkout-service"], members=members)
+    assert report.fallback_level == 1
+    assert report.primary_responder is not None
+    assert report.primary_responder.user_id == "j1"
+    assert report.secondary_responder is not None
+    assert report.secondary_responder.user_id == "j2"
+
+
+def test_fallback_single_primary_junior_escalates_to_admin():
+    """When primary team has 1 junior and no seniors anywhere, admin is paired as primary."""
+    members = [
+        TeamMember("j1", "team-payments", "Solo Junior", "junior", ["payments"], "chat_j1", False, True),
+    ]
+    report = route_incident("checkout-service", blast_radius=["checkout-service"], members=members)
+    assert report.fallback_level == 3
+    assert report.primary_responder is not None
+    assert report.primary_responder.user_id == "10001"
+    assert report.secondary_responder is not None
+    assert report.secondary_responder.user_id == "j1"
+
+
+def test_single_primary_senior_fallback_paths():
+    """Verify single primary senior pairs with secondary junior, secondary senior, or Core Platform."""
+    s1 = TeamMember("s1", "team-payments", "Primary Senior", "senior", ["payments"], "chat_s1", False, True)
+
+    # 1. Secondary junior available
+    r1 = route_incident(
+        "checkout-service",
+        blast_radius=["checkout-service", "frontend-proxy"],
+        members=[s1, TeamMember("sj1", "team-core-platform", "Sec Jr", "mid", [], "chat_sj1", False, True)],
+    )
+    assert r1.fallback_level == 1
+    assert r1.secondary_responder is not None
+    assert r1.secondary_responder.user_id == "sj1"
+
+    # 2. Secondary senior available (no secondary junior)
+    r2 = route_incident(
+        "checkout-service",
+        blast_radius=["checkout-service", "frontend-proxy"],
+        members=[s1, TeamMember("ss1", "team-core-platform", "Sec Sr", "senior", [], "chat_ss1", False, True)],
+    )
+    assert r2.fallback_level == 1
+    assert r2.secondary_responder is not None
+    assert r2.secondary_responder.user_id == "ss1"
+
+    # 3. Core Platform on-call senior (not in blast radius)
+    r3 = route_incident(
+        "checkout-service",
+        blast_radius=["checkout-service"],
+        members=[s1, TeamMember("cp1", "team-core-platform", "CP Sr", "lead", [], "chat_cp1", False, True)],
+    )
+    assert r3.fallback_level == 2
+    assert r3.secondary_responder is not None
+    assert r3.secondary_responder.user_id == "cp1"
+
+
+def test_secondary_only_fallback_paths():
+    """Verify secondary-only dispatch when primary team has zero eligible responders."""
+    # 1. Secondary senior + secondary junior
+    r1 = route_incident(
+        "checkout-service",
+        blast_radius=["checkout-service", "frontend-proxy"],
+        members=[
+            TeamMember("ss1", "team-core-platform", "Sec Sr", "senior", [], "chat_ss1", False, True),
+            TeamMember("sj1", "team-core-platform", "Sec Jr", "mid", [], "chat_sj1", False, True),
+        ],
+    )
+    assert r1.fallback_level == 1
+    assert r1.primary_responder is not None and r1.primary_responder.user_id == "ss1"
+    assert r1.secondary_responder is not None and r1.secondary_responder.user_id == "sj1"
+
+    # 2. Single secondary senior + emergency admin
+    r2 = route_incident(
+        "checkout-service",
+        blast_radius=["checkout-service", "frontend-proxy"],
+        members=[TeamMember("ss1", "team-core-platform", "Sec Sr", "senior", [], "chat_ss1", False, True)],
+    )
+    assert r2.fallback_level == 3
+    assert r2.primary_responder is not None and r2.primary_responder.user_id == "ss1"
+    assert r2.secondary_responder is not None and r2.secondary_responder.user_id == "10001"
+
+    # 3. Secondary junior only + admin lead
+    r3 = route_incident(
+        "checkout-service",
+        blast_radius=["checkout-service", "frontend-proxy"],
+        members=[TeamMember("sj1", "team-core-platform", "Sec Jr", "mid", [], "chat_sj1", False, True)],
+    )
+    assert r3.fallback_level == 3
+    assert r3.primary_responder is not None and r3.primary_responder.user_id == "10001"
+    assert r3.secondary_responder is not None and r3.secondary_responder.user_id == "sj1"
+
+
