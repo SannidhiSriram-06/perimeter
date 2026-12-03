@@ -40,7 +40,17 @@ export function createApp({
   paging,
 }: AppDeps) {
   const app = express();
+  app.disable('x-powered-by');
   if (trustProxy > 0) app.set('trust proxy', trustProxy);
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    if (req.secure) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
   app.use(cors({ origin: corsOrigins }));
 
   app.get('/health', (_req: Request, res: Response) => {
@@ -66,11 +76,27 @@ export function createApp({
     evaluationRouter()
   );
 
-  // Last, so rejected handlers (e.g. database down) get a JSON 500 instead of Express's HTML stack trace.
-  app.use((err: Error & { status?: number }, _req: Request, res: Response, _next: NextFunction) => {
-    const status = err.status && err.status < 500 ? err.status : 500;
+  // Unknown routes return JSON instead of Express's default HTML page.
+  app.use((_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Not Found', message: 'Route not found' });
+  });
+
+  // Last, so parser errors (bad JSON, oversize bodies) and rejected handlers get clean JSON instead of stack traces or HTML.
+  app.use((err: Error & { status?: number; type?: string }, _req: Request, res: Response, _next: NextFunction) => {
+    if (err.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Bad Request', message: 'Invalid JSON payload' });
+      return;
+    }
+    if (err.type === 'entity.too.large' || err.status === 413) {
+      res.status(413).json({ error: 'Payload Too Large', message: 'Request body exceeds size limit' });
+      return;
+    }
+    const status = err.status && err.status >= 400 && err.status < 500 ? err.status : 500;
     if (status === 500) console.error('Unhandled error:', err.message);
-    res.status(status).json({ error: status === 500 ? 'Internal Server Error' : err.message });
+    res.status(status).json({
+      error: status === 500 ? 'Internal Server Error' : 'Bad Request',
+      message: status === 500 ? 'Internal Server Error' : err.message,
+    });
   });
 
   return app;

@@ -98,3 +98,75 @@ describe('role lookup cache', () => {
     assert.equal(queries, 2);
   });
 });
+
+describe('security headers', () => {
+  test('sets hardening headers and removes X-Powered-By', async () => {
+    const { server, base } = await start({});
+    try {
+      const res = await fetch(`${base}/health`, { headers: { 'x-forwarded-proto': 'https' } });
+      assert.equal(res.headers.get('x-powered-by'), null);
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(res.headers.get('x-frame-options'), 'DENY');
+      assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
+      // Without trustProxy enabled, a forged X-Forwarded-Proto must not emit HSTS.
+      assert.equal(res.headers.get('strict-transport-security'), null);
+    } finally {
+      server.close();
+    }
+  });
+
+  test('sets HSTS only when behind a trusted HTTPS proxy', async () => {
+    const { server, base } = await start({ trustProxy: 1 });
+    try {
+      const httpRes = await fetch(`${base}/health`);
+      assert.equal(httpRes.headers.get('strict-transport-security'), null);
+
+      const httpsRes = await fetch(`${base}/health`, { headers: { 'x-forwarded-proto': 'https' } });
+      assert.equal(httpsRes.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+    } finally {
+      server.close();
+    }
+  });
+});
+
+describe('clean JSON error and 404 handling', () => {
+  const jsonRequest = async (path: string, init: RequestInit = {}) => {
+    const { server, base } = await start({});
+    try {
+      const res = await fetch(`${base}${path}`, init);
+      assert.match(res.headers.get('content-type') ?? '', /application\/json/);
+      return { status: res.status, body: (await res.json()) as { error: string; message: string } };
+    } finally {
+      server.close();
+    }
+  };
+
+  test('returns clean JSON 400 on malformed JSON body', async () => {
+    const { status, body } = await jsonRequest('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{not-valid-json',
+    });
+    assert.equal(status, 400);
+    assert.equal(body.error, 'Bad Request');
+    assert.equal(body.message, 'Invalid JSON payload');
+  });
+
+  test('returns clean JSON 413 on oversize request body', async () => {
+    const { status, body } = await jsonRequest('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'a'.repeat(150 * 1024) }),
+    });
+    assert.equal(status, 413);
+    assert.equal(body.error, 'Payload Too Large');
+    assert.equal(body.message, 'Request body exceeds size limit');
+  });
+
+  test('returns clean JSON 404 for unknown routes instead of HTML', async () => {
+    const { status, body } = await jsonRequest('/unknown-route');
+    assert.equal(status, 404);
+    assert.equal(body.error, 'Not Found');
+    assert.equal(body.message, 'Route not found');
+  });
+});
