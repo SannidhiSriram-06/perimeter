@@ -124,3 +124,21 @@ Generated dry-run benchmark output files are produced locally upon test executio
 * `evaluation/benchmark/results/chaos_result_chaos-sc-01-payment-gateway-upstream.json`
 * `evaluation/benchmark/results/chaos_result_chaos-sc-01-payment-gateway-both.json`
 * `evaluation/benchmark/results/chaos_run_dryrun_summary.json`
+
+
+---
+
+## Live Minikube Execution Results (3 Dec 2026)
+
+Executed against a local Minikube cluster (`minikube v1.39.0`, Kubernetes `v1.37.0`, `perimeter-test` namespace, Chaos Mesh installed via Helm, `perimeter-engine` port-forwarded on `127.0.0.1:8000`).
+
+### Summary Table (Run 1 — Completed)
+
+| Scenario ID | Target Service | Telemetry Source | Precision | Recall | F1 Score | Root-Cause Hit | Status |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| `chaos-sc-01-payment-gateway-upstream` | `payment-gateway` | `live` | 0.00 | 0.00 | 0.00 | 0/1 (0%) | FAIL |
+| `chaos-sc-01-payment-gateway-both` | `payment-gateway` | `live` | 0.00 | 0.00 | 0.00 | 0/1 (0%) | FAIL |
+| `chaos-sc-02-bank-network-upstream` | `bank-network` | `live` | 0.00 | 0.00 | 0.00 | 0/1 (0%) | FAIL |
+| `chaos-sc-03-recommendation-engine-noise` | `recommendation-engine` | `live` | 0.00 | 0.00 | 0.00 | 0/1 (0%) | FAIL |
+
+Raw results are committed in `docs/evaluation/results/`.
