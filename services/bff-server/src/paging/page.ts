@@ -1,6 +1,6 @@
 import { Pool } from 'pg';
 import { engineHeaders } from '../engine';
-import { DirectoryMember, DirectoryService, loadRoutingDirectory } from './directory';
+import { DirectoryMember, DirectoryService, loadRoutingDirectory, RoutingDirectory } from './directory';
 import { isChatId, sendTelegram } from './telegram';
 
 const ENGINE_TIMEOUT_MS = 5000;
@@ -133,8 +133,9 @@ export async function pageResponders(
 
   let services: DirectoryService[];
   let members: DirectoryMember[];
+  let admin: RoutingDirectory['admin'];
   try {
-    ({ services, members } = await loadRoutingDirectory(pool));
+    ({ services, members, admin } = await loadRoutingDirectory(pool));
   } catch (err) {
     console.error('[Paging] failed to load directory for incident %s: %s', incident.id, (err as Error).message);
     return;
@@ -152,7 +153,10 @@ export async function pageResponders(
 
   try {
     const target = { ...incident, alertServiceId };
-    const report = await fetchRouteReport(engineUrl, target, services, members, options.engineToken);
+    const report = await fetchRouteReport(engineUrl, target, services, members, options.engineToken, {
+      ...admin,
+      telegramChatId: options.defaultChatId,
+    });
     const { rows } = await pool.query<{ user_id: string }>(
       "SELECT user_id FROM incident_pages WHERE incident_id = $1 AND status = 'sent'",
       [incident.id],

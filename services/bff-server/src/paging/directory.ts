@@ -22,6 +22,8 @@ export interface DirectoryMember {
 export interface RoutingDirectory {
   services: DirectoryService[];
   members: DirectoryMember[];
+  /** Who the router escalates to; the lowest admin ID when there are several. */
+  admin?: { userId: string; name: string };
 }
 
 interface ServiceRow {
@@ -43,9 +45,9 @@ interface MemberRow {
   on_call_status: boolean | null;
 }
 
-/** Reads the live service catalog and team member roster from Postgres. */
+/** Reads the live service catalog, team member roster and escalation admin from Postgres. */
 export async function loadRoutingDirectory(pool: Pool): Promise<RoutingDirectory> {
-  const [servicesRes, membersRes] = await Promise.all([
+  const [servicesRes, membersRes, adminRes] = await Promise.all([
     pool.query<ServiceRow>(
       `SELECT id, name, owning_team_id, tier, skills
          FROM services
@@ -59,6 +61,7 @@ export async function loadRoutingDirectory(pool: Pool): Promise<RoutingDirectory
          JOIN users u ON u.id = tm.user_id
         ORDER BY tm.team_id, tm.user_id`,
     ),
+    pool.query<{ id: string; name: string }>("SELECT id, name FROM users WHERE role = 'admin' ORDER BY id LIMIT 1"),
   ]);
 
   const services: DirectoryService[] = servicesRes.rows
@@ -82,5 +85,7 @@ export async function loadRoutingDirectory(pool: Pool): Promise<RoutingDirectory
     on_call_status: Boolean(r.on_call_status),
   }));
 
-  return { services, members };
+  const [admin] = adminRes.rows;
+
+  return { services, members, admin: admin && { userId: admin.id, name: admin.name } };
 }
