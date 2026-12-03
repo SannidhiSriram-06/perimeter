@@ -1,4 +1,4 @@
-import { describe, test } from 'node:test';
+import { describe, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import http, { Server } from 'node:http';
 import { AddressInfo } from 'node:net';
@@ -188,6 +188,167 @@ describe('pageResponders', () => {
       });
     } finally {
       engine.close();
+    }
+  });
+
+  const populatedPool = (services: Array<Record<string, unknown>>, members: Array<Record<string, unknown>>) =>
+    ({
+      query: async (sql: string) => ({
+        rows: sql.includes('FROM services') ? services : members,
+      }),
+    }) as unknown as Pool;
+
+  const sampleServices = [
+    { id: 'checkout-service', name: 'Checkout Service', owning_team_id: 'team-payments', tier: 'high' },
+  ];
+  const sampleMembers = [
+    {
+      user_id: '200101',
+      team_id: 'team-payments',
+      name: 'Alice',
+      seniority: 'senior',
+      skills: ['payments'],
+      telegram_chat_id: 'tg_alice',
+      is_on_leave: false,
+      on_call_status: true,
+    },
+  ];
+
+  test('skips /route and does not throw when directory has no services or no members', async () => {
+    let routeCalls = 0;
+    const engine = http.createServer((_req, res) => {
+      routeCalls++;
+      res.writeHead(200).end('{}');
+    });
+    const engineUrl = await listen(engine);
+    const warned = mock.method(console, 'warn', () => undefined);
+
+    try {
+      await assert.doesNotReject(() =>
+        pageResponders(populatedPool([], sampleMembers), engineUrl, {
+          id: '00000000-0000-0000-0000-000000000003',
+          title: 'Alert',
+          alertServiceId: 'checkout-service',
+          blastRadius: [],
+        }),
+      );
+      await assert.doesNotReject(() =>
+        pageResponders(populatedPool(sampleServices, []), engineUrl, {
+          id: '00000000-0000-0000-0000-000000000004',
+          title: 'Alert',
+          alertServiceId: 'checkout-service',
+          blastRadius: [],
+        }),
+      );
+      assert.equal(routeCalls, 0);
+    } finally {
+      warned.mock.restore();
+      engine.close();
+    }
+  });
+
+  test('never throws when correlation engine returns 503 or invalid JSON or is unreachable', async () => {
+    let mode: '503' | 'bad_json' = '503';
+    const engine = http.createServer((_req, res) => {
+      if (mode === '503') {
+        res.writeHead(503).end('unavailable');
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' }).end('not-json');
+    });
+    const engineUrl = await listen(engine);
+    const logged = mock.method(console, 'error', () => undefined);
+    const pool = populatedPool(sampleServices, sampleMembers);
+    const incident = {
+      id: '00000000-0000-0000-0000-000000000005',
+      title: 'Alert',
+      alertServiceId: 'checkout-service',
+      blastRadius: ['checkout-service'],
+    };
+
+    try {
+      await assert.doesNotReject(() => pageResponders(pool, engineUrl, incident));
+
+      mode = 'bad_json';
+      await assert.doesNotReject(() => pageResponders(pool, engineUrl, incident));
+
+      await new Promise<void>((resolve) => engine.close(() => resolve()));
+      await assert.doesNotReject(() => pageResponders(pool, engineUrl, incident));
+    } finally {
+      logged.mock.restore();
+      if (engine.listening) engine.close();
+    }
+  });
+
+  test('handles unknown or empty alertServiceId without throwing', async () => {
+    const receivedServices: string[] = [];
+    const engine = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        const parsed = JSON.parse(raw) as { alert_service_id: string };
+        receivedServices.push(parsed.alert_service_id);
+        res.writeHead(200, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            alert_service_id: parsed.alert_service_id,
+            primary_team_id: 'unknown',
+            blast_radius: [],
+            required_skills: [],
+            primary_responder: null,
+            secondary_responder: null,
+            fallback_level: 3,
+            reasoning: 'Unknown service',
+          }),
+        );
+      });
+    });
+    const engineUrl = await listen(engine);
+    const pool = populatedPool(sampleServices, sampleMembers);
+    const warned = mock.method(console, 'warn', () => undefined);
+
+    try {
+      await assert.doesNotReject(() =>
+        pageResponders(pool, engineUrl, {
+          id: '00000000-0000-0000-0000-000000000006',
+          title: 'Alert on empty service',
+          alertServiceId: '   ',
+          blastRadius: [],
+        }),
+      );
+      await assert.doesNotReject(() =>
+        pageResponders(pool, engineUrl, {
+          id: '00000000-0000-0000-0000-000000000007',
+          title: 'Alert on unknown service',
+          alertServiceId: 'unknown-service',
+          blastRadius: ['unknown-service'],
+        }),
+      );
+      assert.deepEqual(receivedServices, ['unknown-service']);
+    } finally {
+      warned.mock.restore();
+      engine.close();
+    }
+  });
+
+  test('never throws when Postgres directory query fails', async () => {
+    const failingPool = {
+      query: async () => {
+        throw new Error('connection refused');
+      },
+    } as unknown as Pool;
+    const logged = mock.method(console, 'error', () => undefined);
+
+    try {
+      await assert.doesNotReject(() =>
+        pageResponders(failingPool, 'http://127.0.0.1:8000', {
+          id: '00000000-0000-0000-0000-000000000008',
+          title: 'Alert',
+          alertServiceId: 'checkout-service',
+          blastRadius: [],
+        }),
+      );
+    } finally {
+      logged.mock.restore();
     }
   });
 });

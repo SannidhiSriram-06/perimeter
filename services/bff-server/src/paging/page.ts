@@ -66,6 +66,34 @@ export async function pageResponders(
   engineUrl: string,
   incident: PageIncident,
 ): Promise<void> {
-  const { services, members } = await loadRoutingDirectory(pool);
-  await fetchRouteReport(engineUrl, incident, services, members);
+  const alertServiceId = incident.alertServiceId.trim();
+  if (!alertServiceId || !engineUrl.trim()) {
+    console.warn('[Paging] skipped incident %s: missing alertServiceId or engineUrl', incident.id);
+    return;
+  }
+
+  let services: DirectoryService[];
+  let members: DirectoryMember[];
+  try {
+    ({ services, members } = await loadRoutingDirectory(pool));
+  } catch (err) {
+    console.error('[Paging] failed to load directory for incident %s: %s', incident.id, (err as Error).message);
+    return;
+  }
+
+  if (services.length === 0 || members.length === 0) {
+    console.warn(
+      '[Paging] skipped incident %s: empty directory (services=%d, members=%d)',
+      incident.id,
+      services.length,
+      members.length,
+    );
+    return;
+  }
+
+  try {
+    await fetchRouteReport(engineUrl, { ...incident, alertServiceId }, services, members);
+  } catch (err) {
+    console.error('[Paging] routing failed for incident %s: %s', incident.id, (err as Error).message);
+  }
 }
