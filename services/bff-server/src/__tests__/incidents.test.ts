@@ -183,6 +183,29 @@ describe('GET /api/v1/incidents — team-scoped visibility', { skip: skipWithout
     const badUuidBody = (await badUuidRes.json()) as { error: string };
     assert.equal(badUuidBody.error, 'Not Found');
   });
+
+  test('GET /incidents/:id returns 404 when a team member tries to read another team or NULL-service incident', async () => {
+    const paymentsToken = await tokenFor('100101');
+    const platformToken = await tokenFor('100103');
+
+    const crossTeamCases = [
+      { label: 'payments member reading platform incident', token: paymentsToken, incidentId: created[1] },
+      { label: 'platform member reading payments incident', token: platformToken, incidentId: created[0] },
+      { label: 'payments member reading NULL-service incident', token: paymentsToken, incidentId: created[2] },
+      { label: 'platform member reading NULL-service incident', token: platformToken, incidentId: created[2] },
+    ];
+
+    for (const tc of crossTeamCases) {
+      const res = await fetch(`${base}/api/v1/incidents/${tc.incidentId}?team_id=team-core-platform`, {
+        headers: { authorization: `Bearer ${tc.token}` },
+      });
+      assert.equal(res.status, 404, tc.label);
+      const body = (await res.json()) as { error: string; message: string; incident?: unknown };
+      assert.equal(body.error, 'Not Found');
+      assert.equal(body.message, 'Incident not found');
+      assert.equal(body.incident, undefined);
+    }
+  });
 });
 
 describe('PATCH /api/v1/incidents/:id/draft — edit and finalize draft', { skip: skipWithoutDb }, () => {
