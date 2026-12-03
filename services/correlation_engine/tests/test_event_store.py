@@ -308,3 +308,28 @@ def test_load_telemetry_derives_spans_logs_and_metrics_with_baseline() -> None:
     pg_err = metrics_by_key[("payment-gateway", "error_rate_percent")]
     assert pg_err["value"] == pytest.approx(100.0)
     assert pg_err["baseline"] == pytest.approx(0.0)
+
+
+def test_tag_incident_links_events_without_duplicates() -> None:
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+    store = InMemoryEventStore()
+    store.insert_batch(
+        [
+            EventRecord(service="checkout-service", ts=now - timedelta(minutes=2), event_type="span", span_id="s1"),
+            EventRecord(service="payment-gateway", ts=now - timedelta(minutes=3), event_type="log"),
+            EventRecord(service="unrelated-svc", ts=now - timedelta(minutes=2), event_type="span", span_id="s2"),
+            EventRecord(service="checkout-service", ts=now - timedelta(minutes=25), event_type="span", span_id="old"),
+        ]
+    )
+
+    tagged = store.tag_incident("inc-42", ["checkout-service", "payment-gateway"], window_minutes=15, end_time=now)
+    assert tagged == 2
+
+    # Re-tagging the same incident is idempotent
+    tagged_again = store.tag_incident("inc-42", ["checkout-service", "payment-gateway"], window_minutes=15, end_time=now)
+    assert tagged_again == 0
+
+    linked = store.fetch_by_incident("inc-42")
+    assert len(linked) == 2
+    assert {e.service for e in linked} == {"checkout-service", "payment-gateway"}
+    assert all(e.incident_ids == ["inc-42"] for e in linked)

@@ -189,3 +189,40 @@ class DynamoEventStore(EventStore):
             },
         )
         return sorted(results, key=lambda event: -event.ts.timestamp())
+
+    def tag_incident(
+        self,
+        incident_id: str,
+        services: Sequence[str],
+        window_minutes: int = 15,
+        end_time: datetime | None = None,
+    ) -> int:
+        start, end = time_window(window_minutes, end_time)
+        if not services:
+            return 0
+        start_sk = start.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        end_sk = f"{end.strftime('%Y-%m-%dT%H:%M:%S.%fZ')}#~"
+        tagged = 0
+        for service in dict.fromkeys(services):
+            resp = self.client.query(
+                TableName=self.table_name,
+                KeyConditionExpression="#svc = :svc AND sk BETWEEN :start_sk AND :end_sk",
+                ExpressionAttributeNames={"#svc": "service"},
+                ExpressionAttributeValues={
+                    ":svc": {"S": service},
+                    ":start_sk": {"S": start_sk},
+                    ":end_sk": {"S": end_sk},
+                },
+            )
+            for item in resp.get("Items", []):
+                record = _deserialize_item(item)
+                if incident_id not in record.incident_ids:
+                    updated = [*record.incident_ids, incident_id]
+                    self.client.update_item(
+                        TableName=self.table_name,
+                        Key={"service": item["service"], "sk": item["sk"]},
+                        UpdateExpression="SET incident_ids = :ids",
+                        ExpressionAttributeValues={":ids": _serializer.serialize(updated)},
+                    )
+                    tagged += 1
+        return tagged

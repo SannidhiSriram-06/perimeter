@@ -46,3 +46,21 @@ class InMemoryEventStore(EventStore):
     def fetch_by_incident(self, incident_id: str) -> list[EventRecord]:
         results = [event for event in self.events if incident_id in event.incident_ids]
         return sorted(results, key=lambda event: -event.ts.timestamp())
+
+    def tag_incident(
+        self,
+        incident_id: str,
+        services: Sequence[str],
+        window_minutes: int = 15,
+        end_time: datetime | None = None,
+    ) -> int:
+        start, end = time_window(window_minutes, end_time)
+        requested = set(services)
+        if not requested:
+            return 0
+        tagged = 0
+        for event in self.events:
+            if event.service in requested and start <= event.ts <= end and incident_id not in event.incident_ids:
+                event.incident_ids.append(incident_id)
+                tagged += 1
+        return tagged

@@ -75,6 +75,16 @@ class EventStore(ABC):
     def fetch_by_incident(self, incident_id: str) -> list[EventRecord]:
         """Fetch events tagged with an incident identifier."""
 
+    @abstractmethod
+    def tag_incident(
+        self,
+        incident_id: str,
+        services: Sequence[str],
+        window_minutes: int = 15,
+        end_time: datetime | None = None,
+    ) -> int:
+        """Tag events for impacted services in the window with an incident ID."""
+
 
 def normalize_event(raw_event: EventRecord | dict[str, Any]) -> EventRecord:
     if isinstance(raw_event, EventRecord):

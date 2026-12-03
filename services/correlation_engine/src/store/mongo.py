@@ -67,6 +67,22 @@ class MongoEventStore(EventStore):
         documents = self.collection.find(query).sort("ts", -1)
         return [EventRecord.model_validate(self._without_id(doc)) for doc in documents]
 
+    def tag_incident(
+        self,
+        incident_id: str,
+        services: Sequence[str],
+        window_minutes: int = 15,
+        end_time: datetime | None = None,
+    ) -> int:
+        start, end = time_window(window_minutes, end_time)
+        if not services:
+            return 0
+        result = self.collection.update_many(
+            {"service": {"$in": list(services)}, "ts": {"$gte": start, "$lte": end}},
+            {"$addToSet": {"incident_ids": incident_id}},
+        )
+        return int(result.modified_count)
+
     def close(self) -> None:
         self.client.close()
 
