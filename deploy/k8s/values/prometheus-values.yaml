@@ -25,14 +25,18 @@ alertmanager:
       limits: { memory: 128Mi }
   config:
     route:
-      receiver: perimeter-webhook
+      # Only alerts that opt in with the label perimeter="true" become incidents. Everything else, including the chart's
+      # own cluster alerts, stays visible in Prometheus and Alertmanager but is not sent to Perimeter.
+      receiver: "null"
       group_by: [alertname, service]
       group_wait: 10s
       group_interval: 1m
       repeat_interval: 4h
+      routes:
+        - receiver: perimeter-webhook
+          matchers: ['perimeter="true"']
     receivers:
-      # The chart adds a default route for the Watchdog alert that points at a receiver named "null". Setting
-      # `receivers` replaces the chart's list, so "null" must be declared here or Alertmanager's config is invalid
+      # Setting `receivers` replaces the chart's list, so "null" must be declared here or Alertmanager's config is invalid
       # ("undefined receiver null used in route") and the pod is never created.
       - name: "null"
       - name: perimeter-webhook
