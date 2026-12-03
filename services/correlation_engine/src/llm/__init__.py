@@ -1,6 +1,6 @@
 """LLM draft contract, prompt, client and the fact-checking validator."""
 
-from .client import DEFAULT_MODEL, GroqClient, LLMClient, LLMError, ScriptedClient
+from .client import DEFAULT_MODEL, GroqClient, LLMClient, LLMError, OpenAICompatibleClient, ScriptedClient
 from .draft import DraftOutcome, generate_draft
 from .prompt import SYSTEM_PROMPT, build_prompt
 from .schema import Draft
@@ -16,6 +16,7 @@ __all__ = [
     "DraftRejected",
     "LLMClient",
     "LLMError",
+    "OpenAICompatibleClient",
     "SYSTEM_PROMPT",
     "ScriptedClient",
     "ValidationResult",

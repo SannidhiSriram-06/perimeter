@@ -37,6 +37,12 @@ describe('rate limiting', () => {
     assert.equal(((await blocked.json()) as { error: string }).error, 'Too Many Requests');
   });
 
+  test('alert webhook is rate limited before the secret is checked', async () => {
+    const res = await fetch(`${base}/api/v1/alerts/webhook`, { method: 'POST' });
+    assert.equal(res.status, 401);
+    assert.equal(res.headers.get('ratelimit-policy'), '1000;w=900');
+  });
+
   test('health check is never rate limited', async () => {
     for (let i = 0; i < 20; i++) assert.equal((await fetch(`${base}/health`)).status, 200);
   });

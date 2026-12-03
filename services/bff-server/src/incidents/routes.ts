@@ -4,6 +4,13 @@ import { wrap } from '../http';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Resolve time, mock marker and who was paged, listed with each incident. */
+const OPERATIONAL_COLUMNS = `i.resolved_at,
+                i.telemetry_source,
+                (SELECT COALESCE(json_agg(json_build_object('name', COALESCE(u.name, p.user_id), 'role', p.role, 'status', p.status) ORDER BY p.id), '[]')
+                   FROM incident_pages p LEFT JOIN users u ON u.id = p.user_id
+                  WHERE p.incident_id = i.id) AS pages`;
+
 function validateDraftPatch(body: unknown): string | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return 'Request body must be a JSON object';
@@ -151,6 +158,7 @@ export function incidentsRouter(pool: Pool): Router {
                 i.reviewed_at,
                 i.finalized_at,
                 i.created_at,
+                ${OPERATIONAL_COLUMNS},
                 s.name AS service_name,
                 s.owning_team_id
               FROM incidents i
@@ -171,6 +179,7 @@ export function incidentsRouter(pool: Pool): Router {
                 i.reviewed_at,
                 i.finalized_at,
                 i.created_at,
+                ${OPERATIONAL_COLUMNS},
                 s.name AS service_name,
                 s.owning_team_id
               FROM incidents i

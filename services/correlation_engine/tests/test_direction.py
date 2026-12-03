@@ -73,7 +73,8 @@ def test_bad_direction_is_rejected() -> None:
     assert client.post("/correlate", json={"service": "a", "direction": "sideways"}).status_code == 422
 
 
-def test_api_passes_direction_through() -> None:
+def test_api_passes_direction_through(monkeypatch) -> None:
+    monkeypatch.setenv("PERIMETER_ALLOW_MOCK", "true")
     body = TestClient(app).post("/correlate", json={"service": "bank-network", "direction": "upstream"}).json()
     assert body["impacted_services"][-1] == "frontend-proxy"
     assert body["direction"] == "upstream"

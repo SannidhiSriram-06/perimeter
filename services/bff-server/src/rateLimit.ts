@@ -12,6 +12,8 @@ export function createLimiters() {
   return {
     // Authenticated API traffic: every request costs a database lookup.
     api: rateLimit({ ...common, limit: 600 }),
+    // Alert webhook: counted before the secret check so it also slows secret guessing. Set high, so an alert storm from one Alertmanager is not dropped.
+    webhook: rateLimit({ ...common, limit: 1000 }),
     // Login: only failed attempts count, so a 5-digit ID cannot be brute-forced and real users are never locked out by their own logins.
     login: rateLimit({ ...common, limit: 10, skipSuccessfulRequests: true }),
   };

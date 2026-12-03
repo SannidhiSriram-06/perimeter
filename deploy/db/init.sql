@@ -64,7 +64,8 @@ CREATE TABLE IF NOT EXISTS services (
     id VARCHAR(50) PRIMARY KEY,
     name VARCHAR(100) NOT NULL,
     owning_team_id VARCHAR(50) REFERENCES teams(id),
-    tier VARCHAR(20) DEFAULT 'medium'
+    tier VARCHAR(20) DEFAULT 'medium',
+    skills TEXT[] NOT NULL DEFAULT '{}'
 );
 
 -- ----------------------------------------------------------------------------
@@ -84,6 +85,7 @@ CREATE TABLE IF NOT EXISTS incidents (
     fingerprint VARCHAR(255),
     resolved_at TIMESTAMPTZ,
     drafted_at TIMESTAMPTZ,
+    telemetry_source VARCHAR(10),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -139,11 +141,11 @@ INSERT INTO team_members (user_id, team_id, seniority, skills, telegram_chat_id,
 ON CONFLICT (user_id, team_id) DO NOTHING;
 
 -- Seed Sample Services: all six services in the mock trace fixtures
-INSERT INTO services (id, name, owning_team_id, tier) VALUES
-    ('frontend-proxy', 'Frontend Proxy', 'team-core-platform', 'critical'),
-    ('checkout-service', 'Checkout Service', 'team-payments', 'high'),
-    ('payment-gateway', 'Payment Gateway', 'team-payments', 'critical'),
-    ('bank-network', 'Bank Network Gateway', 'team-payments', 'critical'),
-    ('inventory-service', 'Inventory Service', 'team-core-platform', 'high'),
-    ('recommendation-engine', 'Recommendation Engine', 'team-core-platform', 'low')
+INSERT INTO services (id, name, owning_team_id, tier, skills) VALUES
+    ('frontend-proxy', 'Frontend Proxy', 'team-core-platform', 'critical', ARRAY['kubernetes', 'networking', 'opentelemetry']),
+    ('checkout-service', 'Checkout Service', 'team-payments', 'high', ARRAY['python', 'fastapi', 'postgresql', 'payments']),
+    ('payment-gateway', 'Payment Gateway', 'team-payments', 'critical', ARRAY['go', 'distributed-systems', 'payments']),
+    ('bank-network', 'Bank Network Gateway', 'team-payments', 'critical', ARRAY['go', 'networking', 'security', 'payments']),
+    ('inventory-service', 'Inventory Service', 'team-core-platform', 'high', ARRAY['postgresql', 'python', 'grpc']),
+    ('recommendation-engine', 'Recommendation Engine', 'team-core-platform', 'low', ARRAY['python', 'machine-learning'])
 ON CONFLICT (id) DO NOTHING;

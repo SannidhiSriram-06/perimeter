@@ -8,7 +8,7 @@ metadata:
 automountServiceAccountToken: false
 ---
 {{- end }}
-# ClusterIP only: the engine has no authentication and must never be exposed outside the cluster.
+# ClusterIP only: the engine's token is optional, so it must never be exposed outside the cluster.
 apiVersion: v1
 kind: Service
 metadata:
@@ -88,6 +88,12 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secrets.app }}
                   key: GROQ_API_KEY
+                  optional: true
+            - name: PERIMETER_ENGINE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.app }}
+                  key: PERIMETER_ENGINE_TOKEN
                   optional: true
           securityContext:
             allowPrivilegeEscalation: false

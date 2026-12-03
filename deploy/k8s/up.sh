@@ -34,7 +34,9 @@ kubectl -n "$NS" get secret perimeter-app >/dev/null 2>&1 ||
     --from-literal=POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
     --from-literal=AUTH_SECRET="$(openssl rand -hex 32)" \
     --from-literal=GROQ_API_KEY="${GROQ_API_KEY:-}" \
-    --from-literal=TELEGRAM_BOT_TOKEN="${TELEGRAM_BOT_TOKEN:-}"
+    --from-literal=TELEGRAM_BOT_TOKEN="${TELEGRAM_BOT_TOKEN:-}" \
+    --from-literal=TELEGRAM_DEFAULT_CHAT_ID="${TELEGRAM_DEFAULT_CHAT_ID:-}" \
+    --from-literal=PERIMETER_ENGINE_TOKEN="$(openssl rand -hex 32)"
 
 # Schema and dev seed for the in-cluster PostgreSQL. It runs only when the volume is empty (first start).
 kubectl -n "$NS" create configmap perimeter-db-init --from-file=init.sql="$ROOT/deploy/db/init.sql" \

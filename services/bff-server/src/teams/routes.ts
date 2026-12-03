@@ -2,6 +2,7 @@ import { Request, Response, Router } from 'express';
 import { Pool } from 'pg';
 import { requireAdmin } from '../auth/middleware';
 import { wrap } from '../http';
+import { isChatId } from '../paging/telegram';
 
 const SENIORITY = ['junior', 'mid', 'senior', 'lead'] as const;
 const SKILL_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -31,6 +32,9 @@ export function validateStatusPatch(body: unknown): string | null {
       return 'each skill must be lowercase letters, digits or hyphens, up to 40 characters';
     }
   }
+  if ('telegram_chat_id' in b && !(b.telegram_chat_id === '' || isChatId(b.telegram_chat_id as string))) {
+    return 'telegram_chat_id must be a numeric Telegram chat ID, or empty to remove it';
+  }
   return null;
 }
 
@@ -55,8 +59,10 @@ export function teamsRouter(pool: Pool): Router {
     if (user.role !== 'admin' && user.teamId !== teamId) {
       return res.status(403).json({ error: 'Forbidden', message: 'not a member of this team' });
     }
+    // Chat IDs are contact details, so only admins (who set them) get them back.
+    const chatColumn = user.role === 'admin' ? ', tm.telegram_chat_id' : '';
     const { rows } = await pool.query(
-      `SELECT tm.user_id, u.name, tm.seniority, tm.skills, tm.on_call_status, tm.is_on_leave
+      `SELECT tm.user_id, u.name, tm.seniority, tm.skills, tm.on_call_status, tm.is_on_leave${chatColumn}
          FROM team_members tm JOIN users u ON u.id = tm.user_id
         WHERE tm.team_id = $1 ORDER BY tm.user_id`,
       [teamId]
@@ -102,9 +108,10 @@ export function teamsRouter(pool: Pool): Router {
          is_on_leave    = COALESCE($3, is_on_leave),
          on_call_status = COALESCE($4, on_call_status),
          seniority      = COALESCE($5, seniority),
-         skills         = COALESCE($6, skills)
+         skills         = COALESCE($6, skills),
+         telegram_chat_id = CASE WHEN $7::text IS NULL THEN telegram_chat_id ELSE NULLIF($7, '') END
        WHERE user_id = $1 AND team_id = $2
-       RETURNING user_id, team_id, seniority, skills, on_call_status, is_on_leave`,
+       RETURNING user_id, team_id, seniority, skills, on_call_status, is_on_leave, telegram_chat_id`,
       [
         req.params.userId,
         found.rows[0].team_id,
@@ -112,6 +119,7 @@ export function teamsRouter(pool: Pool): Router {
         b.on_call_status ?? null,
         b.seniority ?? null,
         b.skills ?? null,
+        b.telegram_chat_id ?? null,
       ]
     );
     return res.json({ member: rows[0] });

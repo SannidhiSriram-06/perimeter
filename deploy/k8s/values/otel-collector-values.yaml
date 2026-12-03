@@ -5,6 +5,14 @@ image:
   repository: otel/opentelemetry-collector-contrib
   # Pinned to the chart's appVersion (audit N-20).
   tag: "0.163.2"
+# The engine's token, if one is set (up.sh creates it). Without it the header is empty and the engine ignores it.
+extraEnvs:
+  - name: PERIMETER_ENGINE_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: perimeter-app
+        key: PERIMETER_ENGINE_TOKEN
+        optional: true
 config:
   receivers:
     otlp:
@@ -26,6 +34,8 @@ config:
       # The engine reads OTLP/HTTP JSON only, uncompressed.
       encoding: json
       compression: none
+      headers:
+        authorization: "Bearer ${env:PERIMETER_ENGINE_TOKEN:-}"
   service:
     pipelines:
       traces:

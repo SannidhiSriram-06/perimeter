@@ -67,7 +67,13 @@ describe('alert webhook', { skip: skipWithoutDb }, () => {
       body: JSON.stringify(body),
     });
 
-  const alert = (service: string, status = 'firing') => ({ status, labels: { alertname: 'HighLatency', service } });
+  // A fresh fingerprint each time: repeats of one still-firing alert share an incident (see pipeline.test.ts).
+  let seq = 0;
+  const alert = (service: string, status = 'firing') => ({
+    status,
+    labels: { alertname: 'HighLatency', service },
+    fingerprint: `alerts-${Date.now()}-${++seq}`,
+  });
 
   test('refuses requests without the shared secret, and stores nothing', async () => {
     const before = (await pool.query('SELECT count(*)::int AS n FROM incidents')).rows[0].n;

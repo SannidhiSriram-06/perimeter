@@ -20,7 +20,7 @@ describe('loadRoutingDirectory', () => {
         if (sql.includes('FROM services')) {
           return {
             rows: [
-              { id: 'checkout-service', name: 'Checkout Service', owning_team_id: 'team-payments', tier: null },
+              { id: 'checkout-service', name: 'Checkout Service', owning_team_id: 'team-payments', tier: null, skills: null },
               { id: 'orphan-service', name: 'Orphan', owning_team_id: null, tier: 'low' },
             ],
           };
@@ -48,7 +48,7 @@ describe('loadRoutingDirectory', () => {
     const dir = await loadRoutingDirectory(fakePool);
     assert.equal(queries.length, 2);
     assert.deepEqual(dir.services, [
-      { id: 'checkout-service', name: 'Checkout Service', owning_team_id: 'team-payments', tier: 'medium' },
+      { id: 'checkout-service', name: 'Checkout Service', owning_team_id: 'team-payments', tier: 'medium', skills: [] },
     ]);
     assert.deepEqual(dir.members, [
       {
@@ -112,7 +112,7 @@ describe('pageResponders', () => {
         if (sql.includes('FROM services')) {
           return {
             rows: [
-              { id: 'billing-api', name: 'Billing API', owning_team_id: 'team-billing', tier: 'critical' },
+              { id: 'billing-api', name: 'Billing API', owning_team_id: 'team-billing', tier: 'critical', skills: [] },
               { id: 'ledger-db', name: 'Ledger DB', owning_team_id: 'team-billing', tier: 'high' },
             ],
           };
@@ -160,8 +160,8 @@ describe('pageResponders', () => {
         blast_radius: ['billing-api', 'ledger-db'],
         incident_id: '00000000-0000-0000-0000-000000000002',
         services: [
-          { id: 'billing-api', name: 'Billing API', owning_team_id: 'team-billing', tier: 'critical' },
-          { id: 'ledger-db', name: 'Ledger DB', owning_team_id: 'team-billing', tier: 'high' },
+          { id: 'billing-api', name: 'Billing API', owning_team_id: 'team-billing', tier: 'critical', skills: [] },
+          { id: 'ledger-db', name: 'Ledger DB', owning_team_id: 'team-billing', tier: 'high', skills: [] },
         ],
         members: [
           {

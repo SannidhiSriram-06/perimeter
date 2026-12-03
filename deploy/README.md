@@ -212,8 +212,8 @@ helm upgrade --install chaos-mesh chaos-mesh/chaos-mesh --version 2.8.9 -n chaos
 
 Inject a fault (`kubectl apply -f evaluation/chaos/01-pod-kill-payment-gateway.yaml`), then watch for the alert, the
 incident with its blast radius, and the draft on the dashboard. `POST /correlate` on the engine must answer with
-`"telemetry_source": "live"`. Telegram paging and finalizing from the team view work only once their sprint tasks
-are merged. Record the run.
+`"telemetry_source": "live"`. For paging, set `TELEGRAM_BOT_TOKEN` and give each engineer a numeric chat ID in the team directory. Finalizing
+from the team view is not built. Record the run.
 
 With Groq, the compressed incident context leaves the cluster. Only a self-hosted model (`PERIMETER_LLM_BASE_URL`)
 keeps it inside. State which one the demo used.
