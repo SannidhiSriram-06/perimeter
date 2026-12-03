@@ -23,7 +23,7 @@ const sha256 = (value: string) => createHash('sha256').update(value).digest();
 
 /** Alertmanager sends a fingerprint per label set. Hand-made alerts without one are identified by their labels. */
 const fingerprintOf = ({ fingerprint, labels }: Alert) =>
-  text(fingerprint, sha256(JSON.stringify(Object.entries(labels ?? {}).sort())).toString('hex'));
+  text(fingerprint, sha256(JSON.stringify(Object.entries(labels ?? {}).sort(([a], [b]) => a.localeCompare(b)))).toString('hex'));
 
 type Source = 'live' | 'request' | 'mock';
 interface Correlation {

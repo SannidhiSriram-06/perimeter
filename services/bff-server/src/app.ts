@@ -51,10 +51,10 @@ export function createApp({
     });
   });
 
-  app.use('/api/v1/alerts', alertsRouter(pool, correlationUrl, webhookSecret, { ...paging, engineToken }));
+  const limiters = createLimiters();
+  app.use('/api/v1/alerts', limiters.webhook, alertsRouter(pool, correlationUrl, webhookSecret, { ...paging, engineToken }));
   app.use(express.json());
 
-  const limiters = createLimiters();
   app.use('/api/v1/auth', limiters.login, authRouter(pool, authSecret));
   app.use(
     '/api/v1',
