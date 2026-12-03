@@ -128,3 +128,55 @@ describe('security headers', () => {
     }
   });
 });
+
+describe('clean JSON error and 404 handling', () => {
+  test('returns clean JSON 400 on malformed JSON body', async () => {
+    const { server, base } = await start({});
+    try {
+      const res = await fetch(`${base}/api/v1/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{not-valid-json',
+      });
+      assert.equal(res.status, 400);
+      assert.match(res.headers.get('content-type') ?? '', /application\/json/);
+      const body = (await res.json()) as { error: string; message: string };
+      assert.equal(body.error, 'Bad Request');
+      assert.equal(body.message, 'Invalid JSON payload');
+    } finally {
+      server.close();
+    }
+  });
+
+  test('returns clean JSON 413 on oversize request body', async () => {
+    const { server, base } = await start({});
+    try {
+      const res = await fetch(`${base}/api/v1/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'a'.repeat(150 * 1024) }),
+      });
+      assert.equal(res.status, 413);
+      assert.match(res.headers.get('content-type') ?? '', /application\/json/);
+      const body = (await res.json()) as { error: string; message: string };
+      assert.equal(body.error, 'Payload Too Large');
+      assert.equal(body.message, 'Request body exceeds size limit');
+    } finally {
+      server.close();
+    }
+  });
+
+  test('returns clean JSON 404 for unknown routes instead of HTML', async () => {
+    const { server, base } = await start({});
+    try {
+      const res = await fetch(`${base}/unknown-route`);
+      assert.equal(res.status, 404);
+      assert.match(res.headers.get('content-type') ?? '', /application\/json/);
+      const body = (await res.json()) as { error: string; message: string };
+      assert.equal(body.error, 'Not Found');
+      assert.equal(body.message, 'Route not found');
+    } finally {
+      server.close();
+    }
+  });
+});
