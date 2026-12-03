@@ -62,7 +62,11 @@ curl -X GET http://localhost:3001/health
 
 ### 2. Alert Webhook Ingestion
 
-Receives Prometheus Alertmanager webhook notifications. Each firing alert is sent to the correlation engine (`CORRELATION_URL`, default `http://localhost:8000`) for its blast radius (`both` directions) and stored as a row in `incidents`. If the engine is down the incident is still stored with status `correlation_failed` and an empty blast radius. After the response is sent, the BFF asks the engine's `/draft` for a root-cause draft and saves it in `incidents.root_cause_draft` as JSON text `{status, draft, validation}` (only `ok` and `flagged` drafts are saved; without `GROQ_API_KEY` on the engine there is no draft).
+Receives Prometheus Alertmanager webhook notifications. Each new firing alert is sent to the correlation engine (`CORRELATION_URL`, default `http://localhost:8000`) for its blast radius (`both` directions) and stored as a row in `incidents`. If the engine is down the incident is still stored with status `correlation_failed`. After the response is sent, the BFF pages the responders and, in parallel, asks the engine's `/draft` for a root-cause draft, saved in `incidents.root_cause_draft` as JSON text `{status, draft, validation}` (only `ok` and `flagged` drafts are saved).
+
+**Repeats and resolves:** alerts are identified by their Alertmanager `fingerprint` (or a hash of their labels). A repeat of a still-firing alert reuses its incident and retries a failed correlation, page or draft. A `resolved` alert sets `resolved_at`; the next firing opens a new incident.
+
+**Paging:** the engine's `/route` picks a primary and secondary responder from the team directory. Each is messaged on Telegram and recorded in `incident_pages` as `sent`, `failed` (after 3 attempts) or `skipped` (no bot token, or no numeric chat ID). Settings: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_DEFAULT_CHAT_ID` (admin escalations), `DASHBOARD_URL`. Set `PERIMETER_ENGINE_TOKEN` if the engine requires one.
 
 - **Method**: `POST`
 - **Path**: `/api/v1/alerts/webhook`
@@ -70,7 +74,7 @@ Receives Prometheus Alertmanager webhook notifications. Each firing alert is sen
 - **Limits**: body up to 1 MB, at most 100 alerts per request (400 otherwise)
 - **Response**: `202 Accepted` with the new incident IDs
 
-**Known limits:** resolved alerts are ignored and a re-delivered firing alert creates another incident and another draft (no de-duplication yet); an alert for a service unknown to the engine is stored `open` with an empty blast radius.
+**Known limits:** retries happen only when Alertmanager delivers the alert again (every `repeat_interval`); there is no page acknowledgement or escalation timer; run one BFF replica; an alert for a service unknown to the engine is stored `open` with an empty blast radius.
 
 **Example Request:**
 ```bash

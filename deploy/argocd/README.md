@@ -28,7 +28,7 @@ The chart references these and never creates them:
 
 | Object | Keys | Notes |
 | :--- | :--- | :--- |
-| Secret `perimeter-app` | `POSTGRES_PASSWORD`, `AUTH_SECRET`, `GROQ_API_KEY`, optional `TELEGRAM_BOT_TOKEN`, `PERIMETER_LLM_API_KEY` | `POSTGRES_PASSWORD` is the RDS master password |
+| Secret `perimeter-app` | `POSTGRES_PASSWORD`, `AUTH_SECRET`, `GROQ_API_KEY`, optional `TELEGRAM_BOT_TOKEN`, `TELEGRAM_DEFAULT_CHAT_ID`, `PERIMETER_LLM_API_KEY`, `PERIMETER_ENGINE_TOKEN` | `POSTGRES_PASSWORD` is the RDS master password |
 | Secret `perimeter-webhook` | `token` | Alertmanager and the BFF share it |
 | ConfigMap `perimeter-db-ca` | `ca.pem` | RDS CA bundle, for verified TLS |
 

@@ -13,6 +13,9 @@ import { Avatar, PageHead } from '../../components/ui';
 
 const SENIORITY_LEVELS: Seniority[] = ['junior', 'mid', 'senior', 'lead'];
 
+/** The stored chat ID if it is a real (numeric) one; seed placeholders show as empty. */
+const realChatId = (value?: string | null) => (value && /^-?\d+$/.test(value) ? value : '');
+
 interface MembersViewProps {
   loading: boolean;
   members: TeamMember[];
@@ -124,6 +127,7 @@ export default function DirectoryPage() {
   const [editingMember, setEditingMember] = useState<TeamMember | null>(null);
   const [editSeniority, setEditSeniority] = useState<Seniority>('mid');
   const [editSkillsText, setEditSkillsText] = useState<string>('');
+  const [editChatId, setEditChatId] = useState<string>('');
   const [savingEdit, setSavingEdit] = useState<boolean>(false);
 
   useEffect(() => {
@@ -191,6 +195,7 @@ export default function DirectoryPage() {
                 ...m,
                 seniority: updated.seniority,
                 skills: updated.skills,
+                telegram_chat_id: updated.telegram_chat_id,
                 on_call_status: updated.on_call_status,
                 is_on_leave: updated.is_on_leave,
               }
@@ -239,6 +244,7 @@ export default function DirectoryPage() {
     setEditingMember(member);
     setEditSeniority(member.seniority);
     setEditSkillsText((member.skills || []).join(', '));
+    setEditChatId(realChatId(member.telegram_chat_id));
   };
 
   const saveEdit = async () => {
@@ -254,6 +260,8 @@ export default function DirectoryPage() {
       seniority: editSeniority,
       skills: parsedSkills,
       team_id: selectedTeamId,
+      // Sent only when changed, so saving other fields never wipes a stored value.
+      ...(editChatId.trim() !== realChatId(editingMember.telegram_chat_id) && { telegram_chat_id: editChatId.trim() }),
     });
 
     setSavingEdit(false);
@@ -371,6 +379,12 @@ export default function DirectoryPage() {
                   placeholder="python, postgresql, distributed-systems"
                 />
                 <small className="muted">Lowercase letters, digits and hyphens (e.g., python, fastapi).</small>
+              </label>
+
+              <label>
+                <span>Telegram chat ID:</span>
+                <input type="text" inputMode="numeric" value={editChatId} onChange={(e) => setEditChatId(e.target.value)} />
+                <small className="muted">The number Perimeter messages when paging. Empty means no pages.</small>
               </label>
             </div>
 

@@ -61,3 +61,16 @@ export function useTeams(): Team[] {
 
 export const teamName = (teams: readonly Team[], id: string | null): string =>
   teams.find((team) => team.id === id)?.name ?? id ?? 'Unassigned';
+
+export function MockDataWarning({ source }: Readonly<{ source?: string | null }>) {
+  if (source !== 'mock') return null;
+  return (
+    <div role="alert" className="banner">
+      <strong>Built from mock sample data.</strong> This incident does not describe your cluster. Do not act on it.
+    </div>
+  );
+}
+
+export function UncheckedNote() {
+  return <p className="muted">The root cause and next steps are the model's suggestion. They are not fact-checked.</p>;
+}

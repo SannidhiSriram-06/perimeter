@@ -5,6 +5,7 @@ export interface DirectoryService {
   name: string;
   owning_team_id: string;
   tier: string;
+  skills: string[];
 }
 
 export interface DirectoryMember {
@@ -28,6 +29,7 @@ interface ServiceRow {
   name: string;
   owning_team_id: string | null;
   tier: string | null;
+  skills: string[] | null;
 }
 
 interface MemberRow {
@@ -45,7 +47,7 @@ interface MemberRow {
 export async function loadRoutingDirectory(pool: Pool): Promise<RoutingDirectory> {
   const [servicesRes, membersRes] = await Promise.all([
     pool.query<ServiceRow>(
-      `SELECT id, name, owning_team_id, tier
+      `SELECT id, name, owning_team_id, tier, skills
          FROM services
         WHERE owning_team_id IS NOT NULL AND owning_team_id <> ''
         ORDER BY id`,
@@ -66,6 +68,7 @@ export async function loadRoutingDirectory(pool: Pool): Promise<RoutingDirectory
       name: r.name,
       owning_team_id: r.owning_team_id,
       tier: r.tier ?? 'medium',
+      skills: Array.isArray(r.skills) ? r.skills : [],
     }));
 
   const members: DirectoryMember[] = membersRes.rows.map((r) => ({

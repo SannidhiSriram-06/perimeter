@@ -9,6 +9,7 @@ import { servicesRouter } from './services/routes';
 import { alertsRouter } from './alerts/routes';
 import { evaluationRouter } from './evaluation/routes';
 import { createLimiters } from './rateLimit';
+import type { PagingOptions } from './paging/page';
 
 export interface AppDeps {
   pool: Pool;
@@ -21,6 +22,10 @@ export interface AppDeps {
   corsOrigins?: string[];
   /** Number of reverse proxies in front of the BFF (so rate limits use the real client IP). 0 means none. */
   trustProxy?: number;
+  /** Bearer token for the correlation engine, when it requires one */
+  engineToken?: string;
+  /** Telegram settings. Without a bot token, pages are recorded as skipped. */
+  paging?: Omit<PagingOptions, 'engineToken'>;
 }
 
 /** Builds the Express app. Kept separate from server.ts so tests can run it without listening on a port. */
@@ -31,6 +36,8 @@ export function createApp({
   webhookSecret,
   corsOrigins = ['http://localhost:5173'],
   trustProxy = 0,
+  engineToken,
+  paging,
 }: AppDeps) {
   const app = express();
   if (trustProxy > 0) app.set('trust proxy', trustProxy);
@@ -44,7 +51,7 @@ export function createApp({
     });
   });
 
-  app.use('/api/v1/alerts', alertsRouter(pool, correlationUrl, webhookSecret));
+  app.use('/api/v1/alerts', alertsRouter(pool, correlationUrl, webhookSecret, { ...paging, engineToken }));
   app.use(express.json());
 
   const limiters = createLimiters();

@@ -16,6 +16,8 @@ export interface TeamMember {
   on_call_status: boolean;
   is_on_leave: boolean;
   team_id?: string;
+  /** Only sent to admins. */
+  telegram_chat_id?: string | null;
 }
 
 export interface MemberStatusPatch {
@@ -24,6 +26,8 @@ export interface MemberStatusPatch {
   on_call_status?: boolean;
   seniority?: Seniority;
   skills?: string[];
+  /** Numeric chat ID, or an empty string to remove it. */
+  telegram_chat_id?: string;
 }
 
 export const fetchTeams = (): Promise<{ teams: Team[] }> =>

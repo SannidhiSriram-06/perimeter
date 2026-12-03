@@ -8,6 +8,8 @@
 #   POSTGRES_PASSWORD      Default: the RDS master password, read from AWS Secrets Manager.
 #   GROQ_API_KEY           Optional. Without it incidents get no draft.
 #   TELEGRAM_BOT_TOKEN     Optional. Without it paging is recorded as skipped.
+#   TELEGRAM_DEFAULT_CHAT_ID  Optional. Receives admin escalations.
+#   PERIMETER_ENGINE_TOKEN    Generated when unset.
 #   PERIMETER_LLM_API_KEY  Optional, for a self-hosted model.
 #   AUTH_SECRET, WEBHOOK_SECRET  Optional. Generated when unset.
 # Existing secrets are kept. Set REWRITE_SECRETS=1 to write them again.
@@ -91,11 +93,12 @@ else
   fi
   AUTH_SECRET="${AUTH_SECRET:-$(openssl rand -hex 32)}"
   WEBHOOK_SECRET="${WEBHOOK_SECRET:-$(openssl rand -hex 32)}"
-  export POSTGRES_PASSWORD AUTH_SECRET WEBHOOK_SECRET
+  PERIMETER_ENGINE_TOKEN="${PERIMETER_ENGINE_TOKEN:-$(openssl rand -hex 32)}"
+  export POSTGRES_PASSWORD AUTH_SECRET WEBHOOK_SECRET PERIMETER_ENGINE_TOKEN
 
   python3 -c '
 import json, os
-keys = ["POSTGRES_PASSWORD", "AUTH_SECRET", "GROQ_API_KEY", "TELEGRAM_BOT_TOKEN", "PERIMETER_LLM_API_KEY"]
+keys = ["POSTGRES_PASSWORD", "AUTH_SECRET", "GROQ_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_DEFAULT_CHAT_ID", "PERIMETER_LLM_API_KEY", "PERIMETER_ENGINE_TOKEN"]
 print(json.dumps({k: os.environ.get(k, "") for k in keys}))
 ' | vaultc kv put perimeter/app - >/dev/null
   python3 -c 'import json, os; print(json.dumps({"token": os.environ["WEBHOOK_SECRET"]}))' |

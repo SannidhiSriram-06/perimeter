@@ -3,7 +3,7 @@
 [![CI](https://github.com/SannidhiSriram-06/perimeter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SannidhiSriram-06/perimeter/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Self-hosted incident correlation and on-call routing for Kubernetes. Perimeter traces the real dependency chain behind an alert, drafts a root-cause report for a human to review, and pages the right responders. It runs entirely inside your cluster, so telemetry never leaves your infrastructure.
+Self-hosted incident correlation and on-call routing for Kubernetes. Perimeter traces the real dependency chain behind an alert, drafts a root-cause report for a human to review, and pages on-call responders on Telegram. It runs inside your cluster, and raw telemetry stays there. What goes out: Telegram messages (alert name, services, a dashboard link) and, unless you point Perimeter at a self-hosted model, a compressed incident summary sent to Groq for drafting.
 
 > Watching every edge of your infrastructure, from inside it.
 
@@ -11,7 +11,7 @@ Self-hosted incident correlation and on-call routing for Kubernetes. Perimeter t
 
 - **Faster triage.** Engineers often spend 20–40 minutes digging through logs, metrics and traces for an incident. Perimeter walks OpenTelemetry trace edges from the alerting service, so only causally linked services are considered.
 - **Auditable.** Blast-radius scoping is a deterministic graph traversal. Every "why we looked at this service" decision can be traced.
-- **Data sovereignty.** No per-seat SaaS tier. Bring your own LLM key, or use a self-hosted model.
+- **Data sovereignty.** No per-seat SaaS tier. Bring your own Groq key, or use a self-hosted OpenAI-compatible model (`PERIMETER_LLM_BASE_URL`).
 
 ## How it works
 
@@ -27,16 +27,14 @@ flowchart LR
     Comp --> LLM[LLM draft]
     LLM --> Check[Fact checker]
     Check --> Dash[Dashboard review]
-    Router[On-call router] -.-> Tele[Telegram]
+    BFF --> Router[On-call router]
+    Router --> Tele[Telegram]
 
     classDef built fill:#dcfce7,stroke:#16a34a,color:#14532d
-    classDef planned fill:#f1f5f9,stroke:#64748b,stroke-dasharray:4 3,color:#334155
-    class Svc,OTel,Store,BFF,Graph,Comp,LLM,Check,Dash,Router built
-    class Tele planned
+    class Svc,OTel,Store,BFF,Graph,Comp,LLM,Check,Dash,Router,Tele built
 ```
 
-Green components are in the repository. Grey ones are planned: the router scores and pairs responders but is not yet
-called by the alert flow, and no incident is paged. The event store is in memory by default, with MongoDB and
+All of these are in the repository. The event store is in memory by default, with MongoDB and
 DynamoDB backends (see [docs/design/Event_Store_Design.md](docs/design/Event_Store_Design.md)).
 
 On AWS the same pieces run on EKS: RDS PostgreSQL for incidents and users, DynamoDB for events, images from ECR,
@@ -44,22 +42,22 @@ deployment by ArgoCD and secrets from Vault through External Secrets.
 
 ## Status
 
-Last updated 2026-12-02. The engine now works from **live telemetry** when the store has spans, and says so in
-`telemetry_source` (`live`, `request` or `mock`). It falls back to mock data only while `PERIMETER_ALLOW_MOCK` is not
-`false`. **No accuracy numbers have been measured yet**: benchmark results so far are mock against mock.
+Last updated 2026-12-03. The engine now works from **live telemetry** when the store has spans, and says so in
+`telemetry_source` (`live`, `request` or `mock`). It uses mock sample data only when `PERIMETER_ALLOW_MOCK` is `true`
+(off by default), and marks those incidents as mock. **No accuracy numbers have been measured yet**: benchmark results so far are mock against mock.
 
 | Component | Status |
 | :--- | :--- |
 | Service dependency graph and BFS blast radius (upstream, downstream, both) | Built, tested |
 | OTLP/HTTP JSON ingest and event store (memory, MongoDB, DynamoDB) | Built, tested. Memory store never evicts; DynamoDB reads scan the table; not run against AWS |
 | Live telemetry end to end (test services, collector, engine) | Verified on Minikube |
-| Alert webhook (BFF): secret-protected, calls the engine, stores incidents, starts the draft | Built, tested. No de-duplication, resolve handling or retry yet |
-| Correlation engine HTTP API | Built, tested. No auth on engine endpoints, so it is never exposed outside the cluster |
-| Signal compressor, LLM root-cause draft and fact-checking validator | Built, tested; run against Groq (`openai/gpt-oss-120b`, needs `GROQ_API_KEY`) |
-| On-call router: scoring, mixed-seniority pairing, `POST /route` | Built, tested. Not yet called by the alert flow |
-| Telegram paging | Test sender only (`scripts/telegram_hello.py`) |
+| Alert webhook (BFF): secret-protected, de-duplicates by fingerprint, handles resolved alerts, retries failed steps when Alertmanager repeats an alert | Built, tested |
+| Correlation engine HTTP API | Built, tested. Optional bearer token (`PERIMETER_ENGINE_TOKEN`); still keep it inside the cluster |
+| Signal compressor, LLM root-cause draft and fact-checking validator | Built, tested with Groq (`openai/gpt-oss-120b`). A self-hosted OpenAI-compatible model is supported, tested against a stand-in server only. The checker verifies cited facts, **not** that the root cause or next steps are right |
+| On-call router: scoring by availability, seniority and service skills | Built, tested. Called for every new incident |
+| Telegram paging with a record of each page | Built, tested against a stand-in Telegram server; **not yet sent through the real API**. Needs a bot token and real chat IDs. No acknowledgement or escalation timer |
 | IAM login, role-scoped team directory, incidents and services APIs | Built, tested against Postgres |
-| React dashboard | Built, tested. No admin incident list or blast-radius graph yet |
+| React dashboard | Built, tested. Admins review and finalize; team members read. No report export |
 | PostgreSQL schema, migrations and RDS setup script | Built; migrations tested on new and existing databases |
 | Six instrumented test services (traces, logs, `/metrics`) and load generator | Built |
 | Prometheus alert rules for the test services | Written; not yet confirmed to fire in a chaos run |
@@ -92,7 +90,7 @@ Score the chaos scenarios offline: `python evaluation/run_chaos.py --scenario al
 
 Test the on-call Telegram dispatcher: `python scripts/telegram_hello.py` (see [docs/telegram-bot.md](docs/telegram-bot.md) for BotFather setup).
 
-Run the demo. It starts Postgres, the correlation engine and the BFF in Docker, sends an alert to the webhook, and prints the stored incident with its blast radius. It reuses an existing `.env` and database volume, so on a machine with real dev data it adds a row there. With `GROQ_API_KEY` set, a draft is added to the incident a few seconds later:
+Run the demo. It starts Postgres, the correlation engine and the BFF in Docker, applies the database migrations, sends an alert to the webhook, and prints the stored incident with its blast radius. There is no cluster, so it uses mock sample data. It reuses an existing `.env` and database volume, so on a machine with real dev data it adds a row there. With `GROQ_API_KEY` set, a draft is added to the incident a few seconds later:
 
 ```bash
 ./scripts/demo.sh

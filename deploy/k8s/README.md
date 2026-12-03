@@ -67,6 +67,6 @@ minikube stop
 
 - The sample job uses `telemetrygen`, not a real instrumented service. Replace it with the test microservices once they exist.
 - `deploy/k8s/alerts/` contains the `ServiceMonitor` (`perimeter-test-services`) and `PrometheusRule` (`perimeter-test-service-alerts`) with `release: perimeter-monitoring` for the test microservices (`TestServiceDown`, `TestServiceHighLatency`, `TestServiceHighErrorRate`, `TestServiceHighCPU`), each carrying a `service` label and `perimeter: "true"`. Alertmanager forwards only alerts with that label to Perimeter, so add it to any new rule that should open an incident.
-- The collector exports spans to its debug log only. Choose a trace backend before the demo.
-- The engine still builds its graph from the mock fixtures, so the blast radius in the stored incident comes from mock data, not from the sample spans.
+- The collector sends spans and logs to the engine and prints them to its debug log.
+- Mock data is off in the chart, so the blast radius comes only from the spans the engine has received. With no telemetry yet it is empty.
 - Chart versions (kube-prometheus-stack, OpenTelemetry Collector) and the collector image tag are pinned in `up.sh` and `values/otel-collector-values.yaml`. Bump them deliberately.
