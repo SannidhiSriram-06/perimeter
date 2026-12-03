@@ -6,6 +6,7 @@ if (!eventsDb.getCollectionNames().includes("events")) {
 
 const events = eventsDb.getCollection("events");
 events.createIndex({ service: 1, ts: -1 }, { name: "idx_service_ts" });
+events.createIndex({ ts: -1, service: 1 }, { name: "idx_ts_service" });
 events.createIndex(
   { ts: 1 },
   { expireAfterSeconds: 172800, name: "idx_ttl_retention" },

@@ -157,6 +157,8 @@ def draft(request: DraftRequest, client: Annotated[LLMClient, Depends(llm_client
         )
     except ValueError as err:
         raise HTTPException(422, str(err)) from err
+    if source == "live" and report.impacted_services:
+        get_store().tag_incident(request.incident_id, report.impacted_services)
     outcome = generate_draft(context, client, known_services=graph.graph.nodes)
     return {
         "status": outcome.status,

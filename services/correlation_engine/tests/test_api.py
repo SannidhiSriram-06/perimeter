@@ -294,3 +294,33 @@ def test_draft_says_request_when_all_telemetry_was_posted() -> None:
     finally:
         app.dependency_overrides.clear()
     assert body["telemetry_source"] == "request"
+
+
+def test_draft_tags_live_events_with_incident_id(monkeypatch) -> None:
+    from datetime import datetime, timezone
+    from src.api import app
+    from src.store import EventRecord, get_store, reset_store_cache
+
+    reset_store_cache()
+    monkeypatch.setenv("PERIMETER_EVENT_STORE", "memory")
+    store = get_store()
+    now = datetime.now(timezone.utc)
+    store.insert_batch(
+        [
+            EventRecord(service="checkout-service", ts=now, event_type="span", span_id="s-1"),
+            EventRecord(service="unrelated-service", ts=now, event_type="span", span_id="s-2"),
+        ]
+    )
+
+    _draft_client(_good_draft)
+    try:
+        body = client.post(
+            "/draft", json={"incident_id": "inc-live-99", "service": "checkout-service"}
+        ).json()
+    finally:
+        app.dependency_overrides.clear()
+
+    assert body["telemetry_source"] == "live"
+    tagged = store.fetch_by_incident("inc-live-99")
+    assert [e.service for e in tagged] == ["checkout-service"]
+    reset_store_cache()

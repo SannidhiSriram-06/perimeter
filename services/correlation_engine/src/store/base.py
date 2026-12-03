@@ -1,8 +1,12 @@
 from abc import ABC, abstractmethod
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from typing import Any, Literal, Sequence
+from typing import Any, Iterable, Literal, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+DEFAULT_MAX_EVENTS_PER_SERVICE = 500
+DEFAULT_MAX_EVENTS_PER_QUERY = 2_000
 
 
 class EventRecord(BaseModel):
@@ -75,9 +79,45 @@ class EventStore(ABC):
     def fetch_by_incident(self, incident_id: str) -> list[EventRecord]:
         """Fetch events tagged with an incident identifier."""
 
+    @abstractmethod
+    def tag_incident(
+        self,
+        incident_id: str,
+        services: Sequence[str],
+        window_minutes: int = 15,
+        end_time: datetime | None = None,
+    ) -> int:
+        """Tag events for impacted services in the window with an incident ID."""
+
 
 def normalize_event(raw_event: EventRecord | dict[str, Any]) -> EventRecord:
     if isinstance(raw_event, EventRecord):
         return raw_event
     data = {key: value for key, value in raw_event.items() if key != "_id"}
     return EventRecord.model_validate(data)
+
+
+def bound_events(
+    events: Iterable[EventRecord],
+    max_per_service: int = DEFAULT_MAX_EVENTS_PER_SERVICE,
+    limit: int = DEFAULT_MAX_EVENTS_PER_QUERY,
+) -> list[EventRecord]:
+    """Keep at most `max_per_service` newest events per service, capped at `limit` total."""
+    if max_per_service <= 0 or limit <= 0:
+        raise ValueError("max_per_service and limit must be greater than zero")
+
+    by_service: dict[str, list[EventRecord]] = defaultdict(list)
+    for event in events:
+        by_service[event.service].append(event)
+
+    bounded: list[EventRecord] = []
+    for service in sorted(by_service):
+        newest_first = sorted(by_service[service], key=lambda e: -e.ts.timestamp())
+        bounded.extend(newest_first[:max_per_service])
+
+    if len(bounded) <= limit:
+        return bounded
+
+    # When total exceeds `limit`, keep the newest events across services after per-service capping.
+    newest_overall = sorted(bounded, key=lambda e: -e.ts.timestamp())[:limit]
+    return sorted(newest_overall, key=lambda e: (e.service, -e.ts.timestamp()))

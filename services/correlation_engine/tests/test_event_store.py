@@ -142,13 +142,19 @@ class _FakeCursor:
     def __init__(self, docs: list[dict[str, Any]]) -> None:
         self._docs = docs
         self.last_sort: Any = None
+        self.last_limit: int | None = None
 
     def sort(self, key_or_list: Any, direction: Any = None) -> "_FakeCursor":
         self.last_sort = key_or_list if direction is None else (key_or_list, direction)
         return self
 
+    def limit(self, value: int) -> "_FakeCursor":
+        self.last_limit = value
+        return self
+
     def __iter__(self):
-        return iter(self._docs)
+        docs = self._docs[: self.last_limit] if self.last_limit is not None else self._docs
+        return iter(docs)
 
 
 class _FakeCollection:
@@ -181,7 +187,8 @@ def test_mongo_store_fetch_window_queries_time_range_without_service_filter() ->
         {"ts": {"$gte": now - timedelta(minutes=15), "$lte": now}}
     ]
     assert fake_collection.last_cursor is not None
-    assert fake_collection.last_cursor.last_sort == [("service", 1), ("ts", -1)]
+    assert fake_collection.last_cursor.last_sort == [("ts", -1), ("service", 1)]
+    assert fake_collection.last_cursor.last_limit == 2000
 
     with pytest.raises(ValueError, match="window_minutes"):
         store.fetch_window(window_minutes=0)
@@ -308,3 +315,86 @@ def test_load_telemetry_derives_spans_logs_and_metrics_with_baseline() -> None:
     pg_err = metrics_by_key[("payment-gateway", "error_rate_percent")]
     assert pg_err["value"] == pytest.approx(100.0)
     assert pg_err["baseline"] == pytest.approx(0.0)
+
+
+def test_tag_incident_links_events_without_duplicates() -> None:
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+    store = InMemoryEventStore()
+    store.insert_batch(
+        [
+            EventRecord(service="checkout-service", ts=now - timedelta(minutes=2), event_type="span", span_id="s1"),
+            EventRecord(service="payment-gateway", ts=now - timedelta(minutes=3), event_type="log"),
+            EventRecord(service="unrelated-svc", ts=now - timedelta(minutes=2), event_type="span", span_id="s2"),
+            EventRecord(service="checkout-service", ts=now - timedelta(minutes=25), event_type="span", span_id="old"),
+        ]
+    )
+
+    tagged = store.tag_incident("inc-42", ["checkout-service", "payment-gateway"], window_minutes=15, end_time=now)
+    assert tagged == 2
+
+    # Re-tagging the same incident is idempotent
+    tagged_again = store.tag_incident("inc-42", ["checkout-service", "payment-gateway"], window_minutes=15, end_time=now)
+    assert tagged_again == 0
+
+    linked = store.fetch_by_incident("inc-42")
+    assert len(linked) == 2
+    assert {e.service for e in linked} == {"checkout-service", "payment-gateway"}
+    assert all(e.incident_ids == ["inc-42"] for e in linked)
+
+
+def test_fetch_window_bounds_noisy_service_so_other_services_survive() -> None:
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+    store = InMemoryEventStore()
+
+    # Noisy service 'aaa-noisy' emits 20 events, 'zzz-quiet' emits 3 events
+    noisy = [
+        EventRecord(
+            service="aaa-noisy",
+            ts=now - timedelta(seconds=i),
+            event_type="log",
+            payload={"message": f"noise-{i}"},
+        )
+        for i in range(20)
+    ]
+    quiet = [
+        EventRecord(
+            service="zzz-quiet",
+            ts=now - timedelta(seconds=i),
+            event_type="span",
+            span_id=f"q-{i}",
+        )
+        for i in range(3)
+    ]
+    store.insert_batch(noisy + quiet)
+
+    bounded = store.fetch_window(window_minutes=15, end_time=now, max_per_service=5, limit=10)
+
+    by_svc: dict[str, list[EventRecord]] = {}
+    for ev in bounded:
+        by_svc.setdefault(ev.service, []).append(ev)
+
+    assert len(bounded) == 8
+    assert len(by_svc["aaa-noisy"]) == 5
+    assert len(by_svc["zzz-quiet"]) == 3
+    # Kept the 5 newest from aaa-noisy
+    assert by_svc["aaa-noisy"][0].ts == now
+    assert by_svc["aaa-noisy"][-1].ts == now - timedelta(seconds=4)
+
+
+def test_benchmark_measures_bson_sizes_and_in_memory_timings() -> None:
+    from src.store.benchmark import benchmark_store, generate_sample_events, measure_bson_sizes
+
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+    events = generate_sample_events(count=30, end_time=now)
+    sizes = measure_bson_sizes(events)
+    assert sizes["count"] == 30
+    assert sizes["min_bytes"] > 0
+    assert sizes["avg_bytes"] >= sizes["min_bytes"]
+    assert sizes["max_bytes"] >= sizes["avg_bytes"]
+
+    result = benchmark_store(InMemoryEventStore(), events, now)
+    assert result["inserted"] == 30
+    assert result["fetched"] == 30
+    assert result["insert_ms"] >= 0.0
+    assert result["fetch_window_ms"] >= 0.0
+    assert result["load_telemetry_ms"] >= 0.0

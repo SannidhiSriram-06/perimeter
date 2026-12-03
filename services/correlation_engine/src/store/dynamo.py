@@ -8,7 +8,14 @@ from uuid import uuid4
 import boto3
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 
-from .base import EventRecord, EventStore, time_window
+from .base import (
+    DEFAULT_MAX_EVENTS_PER_QUERY,
+    DEFAULT_MAX_EVENTS_PER_SERVICE,
+    EventRecord,
+    EventStore,
+    bound_events,
+    time_window,
+)
 
 TTL_SECONDS = 48 * 3600
 BATCH_WRITE_LIMIT = 25
@@ -110,7 +117,12 @@ class DynamoEventStore(EventStore):
                 raise RuntimeError("DynamoDB batch_write_item left unprocessed items after retries")
         return len(items)
 
-    def _paginate(self, method_name: str, params: dict[str, Any]) -> list[EventRecord]:
+    def _paginate(
+        self,
+        method_name: str,
+        params: dict[str, Any],
+        limit: int | None = None,
+    ) -> list[EventRecord]:
         items: list[EventRecord] = []
         call_params = dict(params)
         method = getattr(self.client, method_name)
@@ -118,6 +130,8 @@ class DynamoEventStore(EventStore):
             response = method(**call_params)
             for item in response.get("Items", []):
                 items.append(_deserialize_item(item))
+                if limit is not None and len(items) >= limit:
+                    return items
             last_key = response.get("LastEvaluatedKey")
             if not last_key:
                 break
@@ -129,6 +143,8 @@ class DynamoEventStore(EventStore):
         services: Sequence[str],
         window_minutes: int = 15,
         end_time: datetime | None = None,
+        max_per_service: int = DEFAULT_MAX_EVENTS_PER_SERVICE,
+        limit: int = DEFAULT_MAX_EVENTS_PER_QUERY,
     ) -> list[EventRecord]:
         start, end = time_window(window_minutes, end_time)
         if not services:
@@ -152,14 +168,17 @@ class DynamoEventStore(EventStore):
                             ":end_sk": {"S": end_sk},
                         },
                     },
+                    limit=max_per_service,
                 )
             )
-        return sorted(results, key=lambda event: (event.service, -event.ts.timestamp()))
+        return bound_events(results, max_per_service=max_per_service, limit=limit)
 
     def fetch_window(
         self,
         window_minutes: int = 15,
         end_time: datetime | None = None,
+        max_per_service: int = DEFAULT_MAX_EVENTS_PER_SERVICE,
+        limit: int = DEFAULT_MAX_EVENTS_PER_QUERY,
     ) -> list[EventRecord]:
         start, end = time_window(window_minutes, end_time)
         start_ts = start.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
@@ -175,9 +194,10 @@ class DynamoEventStore(EventStore):
                     ":end_ts": {"S": end_ts},
                 },
             },
+            limit=limit,
         )
         filtered = [event for event in results if start <= event.ts <= end]
-        return sorted(filtered, key=lambda event: (event.service, -event.ts.timestamp()))
+        return bound_events(filtered, max_per_service=max_per_service, limit=limit)
 
     def fetch_by_incident(self, incident_id: str) -> list[EventRecord]:
         results = self._paginate(
@@ -189,3 +209,40 @@ class DynamoEventStore(EventStore):
             },
         )
         return sorted(results, key=lambda event: -event.ts.timestamp())
+
+    def tag_incident(
+        self,
+        incident_id: str,
+        services: Sequence[str],
+        window_minutes: int = 15,
+        end_time: datetime | None = None,
+    ) -> int:
+        start, end = time_window(window_minutes, end_time)
+        if not services:
+            return 0
+        start_sk = start.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        end_sk = f"{end.strftime('%Y-%m-%dT%H:%M:%S.%fZ')}#~"
+        tagged = 0
+        for service in dict.fromkeys(services):
+            resp = self.client.query(
+                TableName=self.table_name,
+                KeyConditionExpression="#svc = :svc AND sk BETWEEN :start_sk AND :end_sk",
+                ExpressionAttributeNames={"#svc": "service"},
+                ExpressionAttributeValues={
+                    ":svc": {"S": service},
+                    ":start_sk": {"S": start_sk},
+                    ":end_sk": {"S": end_sk},
+                },
+            )
+            for item in resp.get("Items", []):
+                record = _deserialize_item(item)
+                if incident_id not in record.incident_ids:
+                    updated = [*record.incident_ids, incident_id]
+                    self.client.update_item(
+                        TableName=self.table_name,
+                        Key={"service": item["service"], "sk": item["sk"]},
+                        UpdateExpression="SET incident_ids = :ids",
+                        ExpressionAttributeValues={":ids": _serializer.serialize(updated)},
+                    )
+                    tagged += 1
+        return tagged
