@@ -78,7 +78,15 @@ export default function TeamPage() {
             onSelectIncident={setSelectedIncidentId}
           />
           {selectedIncident && (
-            <IncidentDetailPanel incident={selectedIncident} draft={parsedDraft} />
+            <IncidentDetailPanel
+              incident={selectedIncident}
+              draft={parsedDraft}
+              onIncidentUpdated={(updated) =>
+                setIncidents((prev) =>
+                  prev.map((inc) => (inc.id === updated.id ? { ...inc, ...updated } : inc))
+                )
+              }
+            />
           )}
           <aside className="side stack">
             <OwnedServicesList services={services} />

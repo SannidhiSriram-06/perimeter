@@ -1,10 +1,13 @@
 import { Incident } from '../../api/incidents';
 import { ParsedIncidentDraft, ValidatedClaim } from '../../api/team';
+import { isFinal } from '../../components/reportState';
 import { MockDataWarning, PostmortemList, Status, UncheckedNote } from '../../components/ui';
+import TeamReviewPanel from './TeamReviewPanel';
 
 interface IncidentDetailPanelProps {
   readonly incident: Incident;
   readonly draft: ParsedIncidentDraft | null;
+  readonly onIncidentUpdated?: (incident: Incident) => void;
 }
 
 function Chain({ services, root, label }: { readonly services: readonly string[]; readonly root?: string; readonly label: string }) {
@@ -100,13 +103,13 @@ function ClaimsSection({ claims }: { readonly claims: readonly ValidatedClaim[] 
   );
 }
 
-export default function IncidentDetailPanel({ incident, draft }: Readonly<IncidentDetailPanelProps>) {
+export default function IncidentDetailPanel({ incident, draft, onIncidentUpdated }: Readonly<IncidentDetailPanelProps>) {
   const radius = incident.blast_radius ?? [];
   return (
     <section aria-labelledby="incident-detail-heading" className="card main stack">
       <div className="card-head" style={{ marginBottom: 0 }}>
         <h2 id="incident-detail-heading">{incident.title}</h2>
-        <p>Read-only</p>
+        <p>{isFinal(incident) ? 'Final · Read-only' : 'Open for team review'}</p>
       </div>
 
       <MockDataWarning source={incident.telemetry_source} />
@@ -131,7 +134,7 @@ export default function IncidentDetailPanel({ incident, draft }: Readonly<Incide
 
       <PostmortemSection postmortem={draft?.postmortem} />
 
-      <p className="dashed">You can read everything, but only an admin can edit the hypothesis or finalize the report.</p>
+      <TeamReviewPanel incident={incident} onSaved={onIncidentUpdated ?? (() => undefined)} />
     </section>
   );
 }

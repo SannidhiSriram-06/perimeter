@@ -1,5 +1,14 @@
 import { api } from './client';
-import { ClaimResult, DraftBody, Hypothesis, Incident, Postmortem, Validation } from './incidents';
+import {
+  ClaimResult,
+  DraftBody,
+  DraftPatch,
+  Hypothesis,
+  Incident,
+  patchDraft,
+  Postmortem,
+  Validation,
+} from './incidents';
 
 export interface ServiceItem {
   id: string;
@@ -51,8 +60,10 @@ export function parseIncidentDraft(incident: Incident): ParsedIncidentDraft {
   }
 
   const reviewed = incident.reviewed_draft ?? null;
-  const hypothesis = reviewed?.hypothesis ?? modelDraft?.hypothesis;
-  const postmortem = reviewed?.postmortem ?? modelDraft?.postmortem;
+  const mergedHypothesis = { ...modelDraft?.hypothesis, ...reviewed?.hypothesis };
+  const mergedPostmortem = { ...modelDraft?.postmortem, ...reviewed?.postmortem };
+  const hypothesis = Object.keys(mergedHypothesis).length > 0 ? mergedHypothesis : undefined;
+  const postmortem = Object.keys(mergedPostmortem).length > 0 ? mergedPostmortem : undefined;
 
   // Build lookup from the validation claims array (audit N-04)
   const validationClaims: ClaimResult[] = Array.isArray(validationObj?.claims)
@@ -110,4 +121,8 @@ export function fetchTeamServices(): Promise<ServicesResponse> {
 
 export function fetchTeamIncidents(): Promise<{ incidents: Incident[] }> {
   return api<{ incidents: Incident[] }>('/api/v1/incidents');
+}
+
+export function saveTeamDraft(id: string, patch: DraftPatch): Promise<{ incident: Incident }> {
+  return patchDraft(id, patch);
 }

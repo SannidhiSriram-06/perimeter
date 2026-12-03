@@ -175,8 +175,8 @@ describe('TeamPage (/team)', () => {
     renderTeamPage();
 
     // Default first incident details
-    expect(await screen.findByText(/bank-network timed out after 4000ms/)).toBeInTheDocument();
-    expect(screen.getByText('medium')).toBeInTheDocument();
+    expect((await screen.findAllByText(/bank-network timed out after 4000ms/)).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('medium').length).toBeGreaterThan(0);
     expect(screen.getByRole('list', { name: 'Cascade path' })).toHaveTextContent(/checkout-service.*payment-gateway.*bank-network/);
 
     // Click second incident
@@ -266,21 +266,61 @@ describe('TeamPage (/team)', () => {
     ).toBeInTheDocument();
   });
 
-  it('11. No editing controls are available on team dashboard', async () => {
-    fetchMock.mockImplementation((url: string) => {
+  it('11. Finalized incident is read-only while open incident shows draft edit form', async () => {
+    mockTeamApis();
+
+    renderTeamPage();
+
+    await screen.findByTestId('service-card-checkout-service');
+
+    // Open incident inc-001 exposes edit controls
+    expect(screen.getByLabelText('Summary')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+
+    // Switching to finalized incident inc-002 shows read-only state without edit form inputs
+    await userEvent.click(screen.getByTestId('incident-item-inc-002'));
+    expect(await screen.findByText(/This incident is final and read-only/i)).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+  });
+
+  it('12. Team member can edit and save own-team open incident draft', async () => {
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       if (url.includes('/api/v1/services')) return jsonResponse(200, sampleServices);
+      if (url.includes('/api/v1/incidents/inc-001/draft') && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body));
+        expect(body).toEqual({
+          hypothesis: { summary: 'Team reviewed: bank-network timeout verified.' },
+        });
+        const updated = {
+          ...sampleIncidents.incidents[0],
+          reviewed_draft: {
+            hypothesis: {
+              ...JSON.parse(sampleIncidents.incidents[0].root_cause_draft).draft.hypothesis,
+              summary: 'Team reviewed: bank-network timeout verified.',
+            },
+            postmortem: JSON.parse(sampleIncidents.incidents[0].root_cause_draft).draft.postmortem,
+          },
+          reviewed_by: '100101',
+          reviewed_at: '2026-12-03T11:00:00.000Z',
+        };
+        return jsonResponse(200, { incident: updated });
+      }
       if (url.includes('/api/v1/incidents')) return jsonResponse(200, sampleIncidents);
       return jsonResponse(404, {});
     });
 
     renderTeamPage();
 
-    await screen.findByTestId('service-card-checkout-service');
+    const summaryInput = (await screen.findByLabelText('Summary')) as HTMLTextAreaElement;
+    await userEvent.clear(summaryInput);
+    await userEvent.type(summaryInput, 'Team reviewed: bank-network timeout verified.');
 
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /edit/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /finalize/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /mark as final/i })).not.toBeInTheDocument();
-    expect(screen.getByText('Read-only')).toBeInTheDocument();
+    const saveBtn = screen.getByRole('button', { name: 'Save changes' });
+    expect(saveBtn).toBeEnabled();
+    await userEvent.click(saveBtn);
+
+    expect((await screen.findAllByText(/Team reviewed: bank-network timeout verified\./)).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Last edited by 100101/)).toBeInTheDocument();
   });
 });
