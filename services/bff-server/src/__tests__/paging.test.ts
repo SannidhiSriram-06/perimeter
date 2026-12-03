@@ -41,12 +41,14 @@ describe('loadRoutingDirectory', () => {
             ],
           };
         }
+        if (sql.includes("role = 'admin'")) return { rows: [{ id: '10001', name: 'Alex Admin' }] };
         throw new Error(`Unexpected SQL: ${sql}`);
       },
     } as unknown as Pool;
 
     const dir = await loadRoutingDirectory(fakePool);
-    assert.equal(queries.length, 2);
+    assert.equal(queries.length, 3);
+    assert.deepEqual(dir.admin, { userId: '10001', name: 'Alex Admin' });
     assert.deepEqual(dir.services, [
       { id: 'checkout-service', name: 'Checkout Service', owning_team_id: 'team-payments', tier: 'medium', skills: [] },
     ]);
@@ -117,6 +119,7 @@ describe('pageResponders', () => {
             ],
           };
         }
+        if (sql.includes("role = 'admin'")) return { rows: [] };
         return {
           rows: [
             {
@@ -193,9 +196,10 @@ describe('pageResponders', () => {
 
   const populatedPool = (services: Array<Record<string, unknown>>, members: Array<Record<string, unknown>>) =>
     ({
-      query: async (sql: string) => ({
-        rows: sql.includes('FROM services') ? services : members,
-      }),
+      query: async (sql: string) => {
+        if (sql.includes("role = 'admin'")) return { rows: [] };
+        return { rows: sql.includes('FROM services') ? services : members };
+      },
     }) as unknown as Pool;
 
   const sampleServices = [
@@ -326,6 +330,47 @@ describe('pageResponders', () => {
       assert.deepEqual(receivedServices, ['unknown-service']);
     } finally {
       warned.mock.restore();
+      engine.close();
+    }
+  });
+
+  test('sends the admin from the users table and the admin chat to /route', async () => {
+    let body: Record<string, unknown> = {};
+    const engine = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        body = JSON.parse(raw) as Record<string, unknown>;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ primary_responder: null, secondary_responder: null }));
+      });
+    });
+    const engineUrl = await listen(engine);
+    const pool = {
+      query: async (sql: string) => {
+        if (sql.includes('FROM services')) return { rows: sampleServices };
+        if (sql.includes('FROM team_members')) return { rows: sampleMembers };
+        if (sql.includes("role = 'admin'")) return { rows: [{ id: '10007', name: 'Real Admin' }] };
+        return { rows: [] };
+      },
+    } as unknown as Pool;
+
+    try {
+      await pageResponders(
+        pool,
+        engineUrl,
+        {
+          id: '00000000-0000-0000-0000-000000000009',
+          title: 'Alert',
+          alertServiceId: 'checkout-service',
+          blastRadius: ['checkout-service'],
+        },
+        { defaultChatId: '424242' },
+      );
+      assert.equal(body.admin_user_id, '10007');
+      assert.equal(body.admin_name, 'Real Admin');
+      assert.equal(body.admin_telegram_chat_id, '424242');
+    } finally {
       engine.close();
     }
   });
