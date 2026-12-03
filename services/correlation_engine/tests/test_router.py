@@ -671,3 +671,27 @@ def test_api_route_custom_admin_fields(client: TestClient):
     assert data["primary_responder"]["telegram_chat_id"] == "chat_custom_admin"
 
 
+def test_derive_skills_from_supplied_services():
+    """Skills are derived from supplied services (target + primary-team blast radius)."""
+    from src.router import Service
+
+    services = [
+        Service("api-gw", "API Gateway", "team-edge", "critical", ["Envoy", "TLS"]),
+        Service("auth-svc", "Auth Service", "team-edge", "high", ["OAuth2"]),
+        Service("billing-db", "Billing DB", "team-billing", "high", ["PostgreSQL"]),
+    ]
+    members = [
+        TeamMember("e1", "team-edge", "Edge Lead", "lead", ["envoy", "oauth2"], "chat_e1", False, True),
+        TeamMember("e2", "team-edge", "Edge Mid", "mid", ["tls"], "chat_e2", False, True),
+    ]
+    report = route_incident(
+        alert_service_id="api-gw",
+        blast_radius=["api-gw", "auth-svc", "billing-db"],
+        services=services,
+        members=members,
+    )
+    assert report.required_skills == ["envoy", "oauth2", "tls"]
+    assert report.primary_responder is not None and report.primary_responder.user_id == "e1"
+    assert report.secondary_responder is not None and report.secondary_responder.user_id == "e2"
+
+

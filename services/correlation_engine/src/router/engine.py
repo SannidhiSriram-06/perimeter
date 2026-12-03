@@ -64,16 +64,14 @@ def _derive_domain_skills(
     skills: set[str] = set()
 
     if target_service_id in service_map:
-        skills.update(service_map[target_service_id].skills)
+        skills.update(s.strip().lower() for s in service_map[target_service_id].skills if s.strip())
     elif target_service_id in SERVICE_DOMAIN_SKILLS:
         skills.update(SERVICE_DOMAIN_SKILLS[target_service_id])
 
     for s_id in blast_radius:
         svc = service_map.get(s_id)
         if svc and svc.owning_team_id == primary_team_id:
-            skills.update(svc.skills)
-        elif s_id in SERVICE_DOMAIN_SKILLS and svc and svc.owning_team_id == primary_team_id:
-            skills.update(SERVICE_DOMAIN_SKILLS[s_id])
+            skills.update(s.strip().lower() for s in svc.skills if s.strip())
 
     return sorted(skills)
 
