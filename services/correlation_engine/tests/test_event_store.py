@@ -379,3 +379,22 @@ def test_fetch_window_bounds_noisy_service_so_other_services_survive() -> None:
     # Kept the 5 newest from aaa-noisy
     assert by_svc["aaa-noisy"][0].ts == now
     assert by_svc["aaa-noisy"][-1].ts == now - timedelta(seconds=4)
+
+
+def test_benchmark_measures_bson_sizes_and_in_memory_timings() -> None:
+    from src.store.benchmark import benchmark_store, generate_sample_events, measure_bson_sizes
+
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+    events = generate_sample_events(count=30, end_time=now)
+    sizes = measure_bson_sizes(events)
+    assert sizes["count"] == 30
+    assert sizes["min_bytes"] > 0
+    assert sizes["avg_bytes"] >= sizes["min_bytes"]
+    assert sizes["max_bytes"] >= sizes["avg_bytes"]
+
+    result = benchmark_store(InMemoryEventStore(), events, now)
+    assert result["inserted"] == 30
+    assert result["fetched"] == 30
+    assert result["insert_ms"] >= 0.0
+    assert result["fetch_window_ms"] >= 0.0
+    assert result["load_telemetry_ms"] >= 0.0
