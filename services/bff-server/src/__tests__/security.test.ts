@@ -98,3 +98,33 @@ describe('role lookup cache', () => {
     assert.equal(queries, 2);
   });
 });
+
+describe('security headers', () => {
+  test('sets hardening headers and removes X-Powered-By', async () => {
+    const { server, base } = await start({});
+    try {
+      const res = await fetch(`${base}/health`, { headers: { 'x-forwarded-proto': 'https' } });
+      assert.equal(res.headers.get('x-powered-by'), null);
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(res.headers.get('x-frame-options'), 'DENY');
+      assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
+      // Without trustProxy enabled, a forged X-Forwarded-Proto must not emit HSTS.
+      assert.equal(res.headers.get('strict-transport-security'), null);
+    } finally {
+      server.close();
+    }
+  });
+
+  test('sets HSTS only when behind a trusted HTTPS proxy', async () => {
+    const { server, base } = await start({ trustProxy: 1 });
+    try {
+      const httpRes = await fetch(`${base}/health`);
+      assert.equal(httpRes.headers.get('strict-transport-security'), null);
+
+      const httpsRes = await fetch(`${base}/health`, { headers: { 'x-forwarded-proto': 'https' } });
+      assert.equal(httpsRes.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+    } finally {
+      server.close();
+    }
+  });
+});

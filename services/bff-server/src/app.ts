@@ -33,7 +33,17 @@ export function createApp({
   trustProxy = 0,
 }: AppDeps) {
   const app = express();
+  app.disable('x-powered-by');
   if (trustProxy > 0) app.set('trust proxy', trustProxy);
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    if (req.secure) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
   app.use(cors({ origin: corsOrigins }));
 
   app.get('/health', (_req: Request, res: Response) => {
