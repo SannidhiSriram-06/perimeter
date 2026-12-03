@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { loadRoutingDirectory } from './directory';
 
 export interface PageIncident {
   id: string;
@@ -12,9 +13,9 @@ export interface PageIncident {
  * Never throws: failures are logged so alert ingestion is never disrupted.
  */
 export async function pageResponders(
-  _pool: Pool,
+  pool: Pool,
   _engineUrl: string,
   _incident: PageIncident,
 ): Promise<void> {
-  // Implementation added in subsequent stages.
+  await loadRoutingDirectory(pool);
 }
