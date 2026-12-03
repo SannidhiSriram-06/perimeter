@@ -45,8 +45,9 @@ export default function OnCallPage() {
         lead="Who is on call, off shift or away, as recorded in the team directory."
       />
       <p className="banner">
-        <strong>Perimeter does not page anyone yet.</strong>{' '}
-        The on-call router is built but not connected to alerts or to this directory.
+        <strong>Perimeter pages responders on Telegram when a new incident opens.</strong>{' '}
+        The router picks them from this directory. A page is recorded as skipped if the bot token or a numeric chat ID
+        is missing.
       </p>
       {!rota && !error && <output className="line">Loading the rota…</output>}
       {error && <p className="error" role="alert">Could not load the rota.</p>}
