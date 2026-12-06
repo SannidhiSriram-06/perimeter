@@ -1,0 +1,51 @@
+{
+  "scenario_id": "chaos-sc-01-payment-gateway-both",
+  "injected_fault": {
+    "fault_type": "PodChaos",
+    "action": "pod-kill",
+    "target_service": "payment-gateway",
+    "environment": "controlled_test_environment",
+    "parameters": {
+      "grace_period_seconds": 0,
+      "duration_seconds": 60
+    }
+  },
+  "environment": "controlled_test_environment",
+  "origin_service": "payment-gateway",
+  "expected_services": [
+    "payment-gateway",
+    "checkout-service",
+    "bank-network",
+    "frontend-proxy"
+  ],
+  "excluded_services": [
+    "inventory-service",
+    "recommendation-engine"
+  ],
+  "found_services": [
+    "payment-gateway",
+    "bank-network",
+    "checkout-service",
+    "frontend-proxy"
+  ],
+  "precision": 1.0,
+  "recall": 1.0,
+  "f1_score": 1.0,
+  "true_positives": [
+    "bank-network",
+    "checkout-service",
+    "frontend-proxy",
+    "payment-gateway"
+  ],
+  "false_positives": [],
+  "false_negatives": [],
+  "excluded_violations": [],
+  "passed": true,
+  "threshold": 0.8,
+  "timestamp": "2026-12-06T14:41:34.816692+00:00",
+  "environment_disclaimer": "Results strictly generated within a controlled synthetic test environment (Minikube / staging). Experiments never target or originate from production.",
+  "dry_run": false,
+  "telemetry_source": "live",
+  "manifest": "01-pod-kill-payment-gateway.yaml",
+  "fault_applied_at": "2026-12-06T14:40:34.709162+00:00"
+}

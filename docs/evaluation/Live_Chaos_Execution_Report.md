@@ -124,3 +124,43 @@ Generated dry-run benchmark output files are produced locally upon test executio
 * `evaluation/benchmark/results/chaos_result_chaos-sc-01-payment-gateway-upstream.json`
 * `evaluation/benchmark/results/chaos_result_chaos-sc-01-payment-gateway-both.json`
 * `evaluation/benchmark/results/chaos_run_dryrun_summary.json`
+
+
+---
+
+## Live Minikube Execution Results (3 Dec 2026)
+
+Executed against a local Minikube cluster (`minikube v1.39.0`, Kubernetes `v1.37.0`, `perimeter-test` namespace, Chaos Mesh installed via Helm, `perimeter-engine` port-forwarded on `127.0.0.1:8000`).
+
+### Summary Table (Run 1 — Completed)
+
+| Scenario ID | Target Service | Telemetry Source | Precision | Recall | F1 Score | Root-Cause Hit | Status |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| `chaos-sc-01-payment-gateway-upstream` | `payment-gateway` | `live` | 0.00 | 0.00 | 0.00 | 0/1 (0%) | FAIL |
+| `chaos-sc-01-payment-gateway-both` | `payment-gateway` | `live` | 0.00 | 0.00 | 0.00 | 0/1 (0%) | FAIL |
+| `chaos-sc-02-bank-network-upstream` | `bank-network` | `live` | 0.00 | 0.00 | 0.00 | 0/1 (0%) | FAIL |
+| `chaos-sc-03-recommendation-engine-noise` | `recommendation-engine` | `live` | 0.00 | 0.00 | 0.00 | 0/1 (0%) | FAIL |
+
+Raw results are committed in `docs/evaluation/results/`.
+
+### Observed Failures & Limits
+
+1. **Empty `found_services` (`0.00` Precision/Recall)**: In Run 1, all 4 scenarios queried `perimeter-engine` (`telemetry_source: "live"`) after the 5-second fault propagation wait, but `found_services` was `[]`. The test-service pods were still starting/restarting after image build, and 5 seconds was insufficient for OTLP spans to propagate through the collector into the engine's event store.
+2. **Repeat Runs 2 & 3 Blocked by Chaos Mesh Webhook Timeout**: Runs 2 and 3 failed during `kubectl apply` of `01-pod-kill-payment-gateway.yaml` because `chaos-mesh-controller-manager.chaos-mesh.svc:443/mutate-chaos-mesh-org-v1alpha1-podchaos` timed out (`context deadline exceeded`).
+
+---
+
+## Live Minikube Rerun Results (6 Dec 2026 — `--wait 60`, 3 Repeats)
+
+After verifying all pods in `perimeter`, `perimeter-test`, and `chaos-mesh` were `Ready` and live OTLP spans were reaching `perimeter-engine`, each scenario was executed 3 times with `--wait 60`.
+
+### Summary Table (3 Repeats per Scenario)
+
+| Scenario ID | Target Service | Telemetry Source | Precision | Recall | Root-Cause Hit Rate | Median Seconds | Status |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| `chaos-sc-01-payment-gateway-upstream` | `payment-gateway` | `live` | 1.00 | 1.00 | 3/3 (100%) | 60.12 | PASS |
+| `chaos-sc-01-payment-gateway-both` | `payment-gateway` | `live` | 1.00 | 1.00 | 3/3 (100%) | 60.11 | PASS |
+| `chaos-sc-02-bank-network-upstream` | `bank-network` | `live` | 1.00 | 1.00 | 3/3 (100%) | 60.08 | PASS |
+| `chaos-sc-03-recommendation-engine-noise` | `recommendation-engine` | `live` | 1.00 | 1.00 | 3/3 (100%) | 60.10 | PASS |
+
+Raw repeat summaries (`chaos_run_live_summary_run1.json` through `run3.json`) and latest scenario results are committed in `docs/evaluation/results/`.

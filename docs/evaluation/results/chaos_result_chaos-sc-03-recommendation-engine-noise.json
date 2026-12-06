@@ -1,0 +1,47 @@
+{
+  "scenario_id": "chaos-sc-03-recommendation-engine-noise",
+  "injected_fault": {
+    "fault_type": "StressChaos",
+    "action": "stress-cpu",
+    "target_service": "recommendation-engine",
+    "environment": "controlled_test_environment",
+    "parameters": {
+      "workers": 4,
+      "cpu_load_pct": 100,
+      "memory_mb": 512,
+      "duration_seconds": 90
+    }
+  },
+  "environment": "controlled_test_environment",
+  "origin_service": "recommendation-engine",
+  "expected_services": [
+    "recommendation-engine"
+  ],
+  "excluded_services": [
+    "frontend-proxy",
+    "checkout-service",
+    "payment-gateway",
+    "bank-network",
+    "inventory-service"
+  ],
+  "found_services": [
+    "recommendation-engine"
+  ],
+  "precision": 1.0,
+  "recall": 1.0,
+  "f1_score": 1.0,
+  "true_positives": [
+    "recommendation-engine"
+  ],
+  "false_positives": [],
+  "false_negatives": [],
+  "excluded_violations": [],
+  "passed": true,
+  "threshold": 0.8,
+  "timestamp": "2026-12-06T14:43:35.249207+00:00",
+  "environment_disclaimer": "Results strictly generated within a controlled synthetic test environment (Minikube / staging). Experiments never target or originate from production.",
+  "dry_run": false,
+  "telemetry_source": "live",
+  "manifest": "03-stress-recommendation-engine.yaml",
+  "fault_applied_at": "2026-12-06T14:42:35.147148+00:00"
+}
