@@ -21,24 +21,28 @@
     "inventory-service",
     "recommendation-engine"
   ],
-  "found_services": [],
-  "precision": 0.0,
-  "recall": 0.0,
-  "f1_score": 0.0,
-  "true_positives": [],
-  "false_positives": [],
-  "false_negatives": [
+  "found_services": [
+    "payment-gateway",
+    "checkout-service",
+    "frontend-proxy"
+  ],
+  "precision": 1.0,
+  "recall": 1.0,
+  "f1_score": 1.0,
+  "true_positives": [
     "checkout-service",
     "frontend-proxy",
     "payment-gateway"
   ],
+  "false_positives": [],
+  "false_negatives": [],
   "excluded_violations": [],
-  "passed": false,
+  "passed": true,
   "threshold": 0.8,
-  "timestamp": "2026-12-03T11:14:51.407931+00:00",
+  "timestamp": "2026-12-06T14:40:34.616273+00:00",
   "environment_disclaimer": "Results strictly generated within a controlled synthetic test environment (Minikube / staging). Experiments never target or originate from production.",
   "dry_run": false,
   "telemetry_source": "live",
   "manifest": "01-pod-kill-payment-gateway.yaml",
-  "fault_applied_at": "2026-12-03T11:14:46.323108+00:00"
+  "fault_applied_at": "2026-12-06T14:39:34.480284+00:00"
 }

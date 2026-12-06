@@ -23,25 +23,30 @@
     "inventory-service",
     "recommendation-engine"
   ],
-  "found_services": [],
-  "precision": 0.0,
-  "recall": 0.0,
-  "f1_score": 0.0,
-  "true_positives": [],
-  "false_positives": [],
-  "false_negatives": [
+  "found_services": [
+    "bank-network",
+    "payment-gateway",
+    "checkout-service",
+    "frontend-proxy"
+  ],
+  "precision": 1.0,
+  "recall": 1.0,
+  "f1_score": 1.0,
+  "true_positives": [
     "bank-network",
     "checkout-service",
     "frontend-proxy",
     "payment-gateway"
   ],
+  "false_positives": [],
+  "false_negatives": [],
   "excluded_violations": [],
-  "passed": false,
+  "passed": true,
   "threshold": 0.8,
-  "timestamp": "2026-12-03T11:15:01.779513+00:00",
+  "timestamp": "2026-12-06T14:42:35.042813+00:00",
   "environment_disclaimer": "Results strictly generated within a controlled synthetic test environment (Minikube / staging). Experiments never target or originate from production.",
   "dry_run": false,
   "telemetry_source": "live",
   "manifest": "02-network-latency-bank-network.yaml",
-  "fault_applied_at": "2026-12-03T11:14:56.708950+00:00"
+  "fault_applied_at": "2026-12-06T14:41:34.914964+00:00"
 }
