@@ -142,25 +142,64 @@ class _FakeCursor:
     def __init__(self, docs: list[dict[str, Any]]) -> None:
         self._docs = docs
         self.last_sort: Any = None
+        self.last_limit: int | None = None
 
     def sort(self, key_or_list: Any, direction: Any = None) -> "_FakeCursor":
         self.last_sort = key_or_list if direction is None else (key_or_list, direction)
+        sort_spec = key_or_list if isinstance(key_or_list, list) else [(key_or_list, direction or 1)]
+        for field, order in reversed(sort_spec):
+            self._docs.sort(key=lambda d: d[field], reverse=(order == -1))
+        return self
+
+    def limit(self, value: int) -> "_FakeCursor":
+        self.last_limit = value
         return self
 
     def __iter__(self):
-        return iter(self._docs)
+        docs = self._docs[: self.last_limit] if self.last_limit is not None else self._docs
+        return iter(docs)
 
 
 class _FakeCollection:
     def __init__(self) -> None:
         self.queries: list[dict[str, Any]] = []
+        self.distinct_queries: list[tuple[str, dict[str, Any]]] = []
         self.docs: list[dict[str, Any]] = []
         self.last_cursor: _FakeCursor | None = None
+        self.cursors: list[_FakeCursor] = []
+
+    @staticmethod
+    def _matches(doc: dict[str, Any], query: dict[str, Any]) -> bool:
+        if "service" in query:
+            svc_filter = query["service"]
+            if isinstance(svc_filter, dict) and "$in" in svc_filter:
+                if doc["service"] not in svc_filter["$in"]:
+                    return False
+            elif doc["service"] != svc_filter:
+                return False
+        if "ts" in query:
+            ts_filter = query["ts"]
+            if "$gte" in ts_filter and doc["ts"] < ts_filter["$gte"]:
+                return False
+            if "$lte" in ts_filter and doc["ts"] > ts_filter["$lte"]:
+                return False
+        return True
+
+    def distinct(self, field: str, query: dict[str, Any]) -> list[Any]:
+        self.distinct_queries.append((field, query))
+        seen: list[Any] = []
+        for doc in self.docs:
+            if self._matches(doc, query) and doc[field] not in seen:
+                seen.append(doc[field])
+        return seen
 
     def find(self, query: dict[str, Any]) -> _FakeCursor:
         self.queries.append(query)
-        self.last_cursor = _FakeCursor(list(self.docs))
-        return self.last_cursor
+        matched = [doc for doc in self.docs if self._matches(doc, query)]
+        cursor = _FakeCursor(matched)
+        self.last_cursor = cursor
+        self.cursors.append(cursor)
+        return cursor
 
 
 def test_mongo_store_fetch_window_queries_time_range_without_service_filter() -> None:
@@ -177,14 +216,75 @@ def test_mongo_store_fetch_window_queries_time_range_without_service_filter() ->
 
     assert len(events) == 2
     assert [e.service for e in events] == ["checkout-service", "payment-gateway"]
+    assert fake_collection.distinct_queries == [
+        ("service", {"ts": {"$gte": now - timedelta(minutes=15), "$lte": now}})
+    ]
     assert fake_collection.queries == [
-        {"ts": {"$gte": now - timedelta(minutes=15), "$lte": now}}
+        {"service": "checkout-service", "ts": {"$gte": now - timedelta(minutes=15), "$lte": now}},
+        {"service": "payment-gateway", "ts": {"$gte": now - timedelta(minutes=15), "$lte": now}},
     ]
     assert fake_collection.last_cursor is not None
-    assert fake_collection.last_cursor.last_sort == [("service", 1), ("ts", -1)]
+    assert fake_collection.last_cursor.last_sort == [("ts", -1)]
+    assert fake_collection.last_cursor.last_limit == 500
 
     with pytest.raises(ValueError, match="window_minutes"):
         store.fetch_window(window_minutes=0)
+
+
+def test_mongo_store_caps_noisy_service_per_service_before_global_limit() -> None:
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+    store = MongoEventStore.__new__(MongoEventStore)
+    fake_collection = _FakeCollection()
+
+    # 3,000 newest events from noisy service + 5 + 5 older events from quiet services
+    noisy_docs = [
+        {
+            "_id": f"n-{i}",
+            "service": "aaa-noisy",
+            "ts": now - timedelta(milliseconds=i),
+            "event_type": "log",
+            "payload": {"message": f"noise-{i}"},
+        }
+        for i in range(3_000)
+    ]
+    quiet_docs_1 = [
+        {
+            "_id": f"q1-{i}",
+            "service": "zzz-quiet-1",
+            "ts": now - timedelta(minutes=5, seconds=i),
+            "event_type": "span",
+            "span_id": f"q1-{i}",
+        }
+        for i in range(5)
+    ]
+    quiet_docs_2 = [
+        {
+            "_id": f"q2-{i}",
+            "service": "zzz-quiet-2",
+            "ts": now - timedelta(minutes=6, seconds=i),
+            "event_type": "span",
+            "span_id": f"q2-{i}",
+        }
+        for i in range(5)
+    ]
+    fake_collection.docs = noisy_docs + quiet_docs_1 + quiet_docs_2
+    store.collection = fake_collection  # type: ignore[assignment]
+
+    window_events = store.fetch_window(window_minutes=15, end_time=now)
+    fetched_events = store.fetch_events(
+        ["aaa-noisy", "zzz-quiet-1", "zzz-quiet-2"], window_minutes=15, end_time=now
+    )
+
+    for result in (window_events, fetched_events):
+        by_svc: dict[str, list[EventRecord]] = {}
+        for ev in result:
+            by_svc.setdefault(ev.service, []).append(ev)
+        assert len(result) == 510
+        assert len(by_svc["aaa-noisy"]) == 500
+        assert len(by_svc["zzz-quiet-1"]) == 5
+        assert len(by_svc["zzz-quiet-2"]) == 5
+        assert by_svc["aaa-noisy"][0].ts == now
+        assert by_svc["aaa-noisy"][-1].ts == now - timedelta(milliseconds=499)
 
 
 def test_get_store_caches_instance_and_respects_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -308,3 +408,86 @@ def test_load_telemetry_derives_spans_logs_and_metrics_with_baseline() -> None:
     pg_err = metrics_by_key[("payment-gateway", "error_rate_percent")]
     assert pg_err["value"] == pytest.approx(100.0)
     assert pg_err["baseline"] == pytest.approx(0.0)
+
+
+def test_tag_incident_links_events_without_duplicates() -> None:
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+    store = InMemoryEventStore()
+    store.insert_batch(
+        [
+            EventRecord(service="checkout-service", ts=now - timedelta(minutes=2), event_type="span", span_id="s1"),
+            EventRecord(service="payment-gateway", ts=now - timedelta(minutes=3), event_type="log"),
+            EventRecord(service="unrelated-svc", ts=now - timedelta(minutes=2), event_type="span", span_id="s2"),
+            EventRecord(service="checkout-service", ts=now - timedelta(minutes=25), event_type="span", span_id="old"),
+        ]
+    )
+
+    tagged = store.tag_incident("inc-42", ["checkout-service", "payment-gateway"], window_minutes=15, end_time=now)
+    assert tagged == 2
+
+    # Re-tagging the same incident is idempotent
+    tagged_again = store.tag_incident("inc-42", ["checkout-service", "payment-gateway"], window_minutes=15, end_time=now)
+    assert tagged_again == 0
+
+    linked = store.fetch_by_incident("inc-42")
+    assert len(linked) == 2
+    assert {e.service for e in linked} == {"checkout-service", "payment-gateway"}
+    assert all(e.incident_ids == ["inc-42"] for e in linked)
+
+
+def test_fetch_window_bounds_noisy_service_so_other_services_survive() -> None:
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+    store = InMemoryEventStore()
+
+    # Noisy service 'aaa-noisy' emits 20 events, 'zzz-quiet' emits 3 events
+    noisy = [
+        EventRecord(
+            service="aaa-noisy",
+            ts=now - timedelta(seconds=i),
+            event_type="log",
+            payload={"message": f"noise-{i}"},
+        )
+        for i in range(20)
+    ]
+    quiet = [
+        EventRecord(
+            service="zzz-quiet",
+            ts=now - timedelta(seconds=i),
+            event_type="span",
+            span_id=f"q-{i}",
+        )
+        for i in range(3)
+    ]
+    store.insert_batch(noisy + quiet)
+
+    bounded = store.fetch_window(window_minutes=15, end_time=now, max_per_service=5, limit=10)
+
+    by_svc: dict[str, list[EventRecord]] = {}
+    for ev in bounded:
+        by_svc.setdefault(ev.service, []).append(ev)
+
+    assert len(bounded) == 8
+    assert len(by_svc["aaa-noisy"]) == 5
+    assert len(by_svc["zzz-quiet"]) == 3
+    # Kept the 5 newest from aaa-noisy
+    assert by_svc["aaa-noisy"][0].ts == now
+    assert by_svc["aaa-noisy"][-1].ts == now - timedelta(seconds=4)
+
+
+def test_benchmark_measures_bson_sizes_and_in_memory_timings() -> None:
+    from src.store.benchmark import benchmark_store, generate_sample_events, measure_bson_sizes
+
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+    events = generate_sample_events(count=30, end_time=now)
+    sizes = measure_bson_sizes(events)
+    assert sizes["count"] == 30
+    assert sizes["min_bytes"] > 0
+    assert sizes["avg_bytes"] >= sizes["min_bytes"]
+    assert sizes["max_bytes"] >= sizes["avg_bytes"]
+
+    result = benchmark_store(InMemoryEventStore(), events, now)
+    assert result["inserted"] == 30
+    assert result["fetched"] == 30
+    assert result["insert_ms"] >= 0.0
+    assert result["fetch_window_ms"] >= 0.0
+    assert result["load_telemetry_ms"] >= 0.0

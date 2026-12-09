@@ -1,160 +1,83 @@
-# Event Store Design: Local MongoDB Event Stream for Telemetry
+# Event Store Design: Telemetry Storage, Retention, and Measured Sizing
 
-## 1. Overview & Architecture Direction
-Perimeter is designed for self-hosted local and cluster execution. **Raw telemetry events (logs, metrics, and trace spans) never leave the local environment or cluster boundary.** 
+## 1. Overview & Implemented Architecture
+Perimeter is designed for self-hosted local, Kubernetes, and AWS execution. **Raw telemetry events (logs and trace spans) are ingested inside the cluster via OTLP/HTTP JSON (`POST /v1/traces`, `POST /v1/logs`) and stored behind the `EventStore` interface.**
 
-Relational data (incidents, team directory, and IAM authentication) remains strictly in **PostgreSQL** (or SQLite in lightweight tests). High-throughput raw event streams are stored in a local **MongoDB** instance (`events` collection) running within the local Docker Compose / cluster stack and bound only to `localhost` / internal Docker network.
+Relational data (incidents, team directory, paging audit logs, and IAM authentication) lives in **PostgreSQL** (`deploy/db/init.sql` and `deploy/db/migrations/`). Raw telemetry events are handled by `services/correlation_engine/src/store/` with three backends selected via `PERIMETER_EVENT_STORE` in `src/store/provider.py`:
+- **`memory` (`InMemoryEventStore`)**: Default for unit tests and lightweight local runs.
+- **`mongo` (`MongoEventStore`)**: Local Docker Compose / cluster MongoDB (`perimeter_events.events`), bound to `127.0.0.1:27017` in dev.
+- **`dynamodb` (`DynamoEventStore`)**: AWS DynamoDB table (`PERIMETER_DYNAMO_TABLE`, default `perimeter-events`) provisioned by Terraform (`deploy/terraform/data.tf`).
 
-The **Signal Compressor** queries this event store to extract bounded telemetry for services in a blast radius during incident triage:
-> **Core Query Pattern**: *"Fetch all telemetry events for a given set of services in the 15-minute window preceding or during an incident."*
+When `/correlate` or `/draft` runs without inline telemetry, `load_telemetry()` queries `EventStore.fetch_window(window_minutes=15)` across all services, derives per-service `p95_latency_seconds` and `error_rate_percent` metrics against the previous 15-minute window as baseline, and passes the bounded telemetry to the signal compressor.
 
 ---
 
-## 2. Document Schema: `events` Collection
+## 2. Document Schema: `EventRecord` / `events` Collection
 
-Each document in the `events` collection represents an individual telemetry signal (log record, span, or metric measurement).
+Each `EventRecord` (`src/store/base.py`) represents an ingested span, log, or metric:
 
 ```json
 {
-  "_id": {"$oid": "6722d4f8e1b2c3d4e5f6a7b8"},
   "service": "checkout-service",
-  "ts": {"$date": "2026-10-30T22:15:00.000Z"},
+  "ts": "2026-12-03T11:15:00.000000Z",
   "event_type": "span",
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
   "span_id": "00f067aa0ba902b7",
   "parent_span_id": "5fb397be34d23b0f",
   "status_code": 500,
-  "duration_ms": 4200,
+  "duration_ms": 4200.0,
   "severity": "ERROR",
   "payload": {
-    "http.method": "POST",
-    "http.route": "/checkout",
-    "error.message": "Upstream timeout calling payment-gateway"
+    "name": "HTTP POST /checkout",
+    "status_message": "Upstream timeout calling payment-gateway"
   },
   "incident_ids": ["c3d9a1f0-2810-4e52-b892-749e7bdfa112"]
 }
 ```
 
-### Field Definitions:
-- `service` (`string`, required): Identifier of the microservice (e.g. `checkout-service`).
-- `ts` (`Date`, required): BSON UTC timestamp of event occurrence.
-- `event_type` (`string`, required): Category of telemetry (`"span"` | `"log"` | `"metric"`).
-- `trace_id` (`string`, optional): OpenTelemetry Trace ID for cross-service distributed trace correlation.
-- `span_id` (`string`, optional): OpenTelemetry Span ID.
-- `parent_span_id` (`string`, optional): Parent span ID for tree reconstruction.
-- `status_code` (`int`, optional): Response code (e.g., `200`, `500`).
-- `duration_ms` (`double` / `int`, optional): Latency or duration in milliseconds.
-- `severity` (`string`, optional): Log severity (`"INFO"`, `"WARN"`, `"ERROR"`, `"FATAL"`).
-- `payload` (`object`, required): JSON context (attributes, message, tags, stack traces).
-- `incident_ids` (`array of strings`, indexed): List of UUIDs of incidents to which this event has been correlated or attributed.
+---
+
+## 3. Indexes, Retention, and Bounded Query Limits
+
+### MongoDB Indexes (`deploy/mongo/init.js`)
+- `idx_service_ts`: `{ service: 1, ts: -1 }` — per-service blast-radius queries (`fetch_events`, `tag_incident`).
+- `idx_ts_service`: `{ ts: -1, service: 1 }` — cross-service trailing window queries (`fetch_window`).
+- `idx_ttl_retention`: `{ ts: 1 }` with `expireAfterSeconds: 172800` (~48-hour retention). Because MongoDB TTL sweeps run periodically (~every 60s), all read queries explicitly filter `ts` between `start` and `end`.
+- `idx_trace_id`: `{ trace_id: 1 }` (`sparse: true`) — distributed trace lookup.
+- `idx_incident_events`: `{ incident_ids: 1, ts: -1 }` — incident audit trail (`fetch_by_incident`).
+
+### DynamoDB Table Shape (`deploy/terraform/data.tf` & `src/store/dynamo.py`)
+- **Partition key**: `service` (`S`), **Sort key**: `sk` (`S`, formatted `<UTC ISO8601>#<id>`).
+- **TTL attribute**: `expires_at` (`N`, Unix epoch seconds set to `ts + 48 hours`).
+- **Known scaling limit**: `fetch_window` uses a DynamoDB `Scan` with a filter on `ts` (applied *after* reading items), so `/correlate` and `/draft` read the table twice per call (current + previous window). This is acceptable for short demo runs; high-volume production would add a time-bucket GSI in Terraform.
+
+### Bounded Query Limits (`bound_events` in `src/store/base.py`)
+To prevent one noisy service from flooding a draft or starving other services:
+- **Per-service cap**: `DEFAULT_MAX_EVENTS_PER_SERVICE = 500` (keeps the 500 newest events per service).
+- **Total query cap**: `DEFAULT_MAX_EVENTS_PER_QUERY = 2,000` (applied after per-service capping in `bound_events`; MongoDB queries cap each service at `max_per_service` first, and DynamoDB `fetch_events` queries newest-first with `ScanIndexForward=False` capped at `max_per_service` per service).
 
 ---
 
-## 3. Indexes & Access Patterns
-
-To guarantee sub-millisecond retrieval without in-memory sorting or collection scans, the following indexes are declared:
-
-### 1. Compound Index for Blast Radius & Time Range
-```javascript
-db.events.createIndex(
-  { service: 1, ts: -1 },
-  { name: "idx_service_ts" }
-);
+## 4. Linking Events to Incidents
+When `POST /draft` runs against live telemetry (`telemetry_source == "live"` in `src/api.py`), it calls:
+```python
+get_store().tag_incident(request.incident_id, report.impacted_services)
 ```
-- **Purpose**: Powers the core 15-minute signal compressor query for one or more services.
-
-### 2. TTL Index for In-Cluster Data Retention
-```javascript
-db.events.createIndex(
-  { ts: 1 },
-  { expireAfterSeconds: 172800, name: "idx_ttl_retention" }
-);
-```
-- **Retention Policy**: Targets an approximate 48-hour (172,800s) retention window.
-- **Important**: MongoDB TTL background threads run periodically (typically once per minute), meaning document eviction is asynchronous rather than instantaneous to the second. Therefore, all read queries must explicitly filter by time range (`$gte`, `$lte`) rather than assuming older data is immediately purged.
-
-### 3. Trace ID Index for Distributed Trace Inspection
-```javascript
-db.events.createIndex(
-  { trace_id: 1 },
-  { name: "idx_trace_id", sparse: true }
-);
-```
-- **Purpose**: Allows jumping directly from a root-cause hypothesis back to all spans in an end-to-end trace across microservices.
-
-### 4. Incident Correlation Index
-```javascript
-db.events.createIndex(
-  { incident_ids: 1, ts: -1 },
-  { name: "idx_incident_events" }
-);
-```
-- **Purpose**: Fast retrieval of all raw events linked to a specific incident ID.
+This tags all stored events for the impacted services in the 15-minute window with `incident_id` (using `$addToSet` in MongoDB, idempotent append in memory/DynamoDB), making them queryable via `fetch_by_incident(incident_id)`.
 
 ---
 
-## 4. Query Specifications for the Signal Compressor
+## 5. Measured Sizing and Latency (`src/store/benchmark.py`)
 
-### A. Fetch 15-Minute Window for a Single Service
-```javascript
-const tStart = new Date(Date.now() - 15 * 60 * 1000);
-const tEnd = new Date();
+Measured via `python -m src.store.benchmark --count 1000` across the 6 demo services (`frontend-proxy`, `checkout-service`, `payment-gateway`, `bank-network`, `inventory-service`, `recommendation-engine`):
 
-db.events.find({
-  service: "checkout-service",
-  ts: { $gte: tStart, $lte: tEnd }
-}).sort({ ts: -1 });
-```
+| Metric | Measured Value | Notes |
+| :--- | :--- | :--- |
+| **BSON document size (min / avg / max)** | **276 B / 294.8 B / 316 B** | Measured via `bson.BSON.encode` on 1,000 mixed spans/logs |
+| **15-min working set (9,000 events)** | **~2.65 MB** | Derived from 294.8 B/doc × 9,000 |
+| **48-hour uncompressed volume (1.7M events)** | **~501 MB** | Derived from 294.8 B/doc × 1,700,000 |
+| **`InMemoryEventStore.insert_batch` (1,000 events)** | **0.01 ms** | Measured locally (Python 3.13) |
+| **`InMemoryEventStore.fetch_window` (1,000 events)** | **0.70 ms** | Measured locally (Python 3.13) |
+| **`load_telemetry` (1,000 events + metrics)** | **2.31 ms** | Measured locally (Python 3.13) |
 
-### B. Fetch 15-Minute Window for All Services in a Blast Radius
-When the BFS engine returns a blast radius (e.g., `["frontend-proxy", "checkout-service", "payment-gateway", "bank-network"]`):
-```javascript
-const blastRadius = ["frontend-proxy", "checkout-service", "payment-gateway", "bank-network"];
-const tStart = new Date(Date.now() - 15 * 60 * 1000);
-const tEnd = new Date();
-
-db.events.find({
-  service: { $in: blastRadius },
-  ts: { $gte: tStart, $lte: tEnd }
-}).sort({ service: 1, ts: -1 });
-```
-
-### C. Fetch Events Linked Directly to an Incident
-```javascript
-db.events.find({
-  incident_ids: "c3d9a1f0-2810-4e52-b892-749e7bdfa112"
-}).sort({ ts: -1 });
-```
-
----
-
-## 5. Linking Events to Incidents
-
-Incidents live in **PostgreSQL** with a UUID primary key (`incidents.id`). Telemetry events link to incidents in MongoDB through the `incident_ids` array:
-1. **At Triage Time**: When an alert fires and an incident record is created in PostgreSQL (`INSERT INTO incidents (id, title, alert_service_id, blast_radius, ...) VALUES ($1, ...)`), the Signal Compressor executes query **4.B** for the blast-radius services over the 15-minute window.
-2. **Correlation Tagging**: Any events selected as evidence or root-cause signals are tagged with the PostgreSQL incident ID:
-   ```javascript
-   db.events.updateMany(
-     { _id: { $in: selectedEventIds } },
-     { $addToSet: { incident_ids: incidentId } }
-   );
-   ```
-3. **Subsequent Retrieval**: The BFF or Incident Review dashboard can call query **4.C** (`incident_ids: incidentId`) to immediately display the raw audit trail behind any generated report.
-
----
-
-## 6. Sizing, In-Cluster Security & Volume Estimates
-
-### Privacy & Boundary:
-- The MongoDB container runs strictly within the local Docker Compose stack (`perimeter-network`), bound only to `127.0.0.1:27017` on the developer machine and unreachable outside the host.
-- Raw events never leave the cluster boundary; only token-budgeted, fact-checked postmortem drafts leave for reviewer presentation.
-
-### Volume & Memory Estimation for Demo Benchmark:
-- In our test cluster (6 microservices), baseline activity plus synthetic chaos injection generates roughly **60–120 events per service per minute** (mostly spans and error logs).
-- For 6 services over a 15-minute triage window:
-  - Total events in active window = $6 \times 100 \times 15 = 9,000\text{ documents}$.
-  - Average document size = $\approx 800\text{ bytes}$.
-  - Working set size for 15 minutes = $\approx 7.2\text{ MB}$.
-- Over 48 hours before TTL eviction:
-  - $\approx 1.7\text{ million documents}$ totaling $\approx 1.4\text{ GB}$ of uncompressed storage.
-  - The compound index `{ service: 1, ts: -1 }` requires $\approx 45\text{ MB}$ of RAM, easily fitting within lightweight local Docker development resources.
+*Note: Live `MongoEventStore` container timings were not run on this workstation because Docker Desktop was stopped; run `python -m src.store.benchmark --mongo-uri mongodb://127.0.0.1:27017 --count 1000` against a running Compose stack to record live MongoDB `collStats` and query latency.*
