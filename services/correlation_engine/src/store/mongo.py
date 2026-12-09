@@ -41,6 +41,20 @@ class MongoEventStore(EventStore):
         )
         return len(result.inserted_ids)
 
+    def _fetch_per_service(
+        self,
+        services: Sequence[str],
+        start: datetime,
+        end: datetime,
+        max_per_service: int,
+    ) -> list[EventRecord]:
+        records: list[EventRecord] = []
+        for service in services:
+            query = {"service": service, "ts": {"$gte": start, "$lte": end}}
+            documents = self.collection.find(query).sort([("ts", -1)]).limit(max_per_service)
+            records.extend(EventRecord.model_validate(self._without_id(doc)) for doc in documents)
+        return records
+
     def fetch_events(
         self,
         services: Sequence[str],
@@ -49,17 +63,16 @@ class MongoEventStore(EventStore):
         max_per_service: int = DEFAULT_MAX_EVENTS_PER_SERVICE,
         limit: int = DEFAULT_MAX_EVENTS_PER_QUERY,
     ) -> list[EventRecord]:
+        if max_per_service <= 0 or limit <= 0:
+            raise ValueError("max_per_service and limit must be greater than zero")
         if not services:
             time_window(window_minutes, end_time)
             return []
 
         start, end = time_window(window_minutes, end_time)
-        query = {
-            "service": {"$in": list(services)},
-            "ts": {"$gte": start, "$lte": end},
-        }
-        documents = self.collection.find(query).sort([("service", 1), ("ts", -1)]).limit(limit)
-        records = [EventRecord.model_validate(self._without_id(doc)) for doc in documents]
+        records = self._fetch_per_service(
+            list(dict.fromkeys(services)), start, end, max_per_service
+        )
         return bound_events(records, max_per_service=max_per_service, limit=limit)
 
     def fetch_window(
@@ -69,10 +82,13 @@ class MongoEventStore(EventStore):
         max_per_service: int = DEFAULT_MAX_EVENTS_PER_SERVICE,
         limit: int = DEFAULT_MAX_EVENTS_PER_QUERY,
     ) -> list[EventRecord]:
+        if max_per_service <= 0 or limit <= 0:
+            raise ValueError("max_per_service and limit must be greater than zero")
         start, end = time_window(window_minutes, end_time)
-        query = {"ts": {"$gte": start, "$lte": end}}
-        documents = self.collection.find(query).sort([("ts", -1), ("service", 1)]).limit(limit)
-        records = [EventRecord.model_validate(self._without_id(doc)) for doc in documents]
+        services = sorted(
+            self.collection.distinct("service", {"ts": {"$gte": start, "$lte": end}})
+        )
+        records = self._fetch_per_service(services, start, end, max_per_service)
         return bound_events(records, max_per_service=max_per_service, limit=limit)
 
     def fetch_by_incident(self, incident_id: str) -> list[EventRecord]:

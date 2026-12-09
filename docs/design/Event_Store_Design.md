@@ -54,7 +54,7 @@ Each `EventRecord` (`src/store/base.py`) represents an ingested span, log, or me
 ### Bounded Query Limits (`bound_events` in `src/store/base.py`)
 To prevent one noisy service from flooding a draft or starving other services:
 - **Per-service cap**: `DEFAULT_MAX_EVENTS_PER_SERVICE = 500` (keeps the 500 newest events per service).
-- **Total query cap**: `DEFAULT_MAX_EVENTS_PER_QUERY = 2,000` (applied after per-service capping; Mongo cursors and DynamoDB pagination also stop at `limit`).
+- **Total query cap**: `DEFAULT_MAX_EVENTS_PER_QUERY = 2,000` (applied after per-service capping in `bound_events`; MongoDB queries cap each service at `max_per_service` first, and DynamoDB `fetch_events` queries newest-first with `ScanIndexForward=False` capped at `max_per_service` per service).
 
 ---
 

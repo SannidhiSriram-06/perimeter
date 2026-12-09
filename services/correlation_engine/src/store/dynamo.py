@@ -167,6 +167,7 @@ class DynamoEventStore(EventStore):
                             ":start_sk": {"S": start_sk},
                             ":end_sk": {"S": end_sk},
                         },
+                        "ScanIndexForward": False,
                     },
                     limit=max_per_service,
                 )
@@ -194,7 +195,6 @@ class DynamoEventStore(EventStore):
                     ":end_ts": {"S": end_ts},
                 },
             },
-            limit=limit,
         )
         filtered = [event for event in results if start <= event.ts <= end]
         return bound_events(filtered, max_per_service=max_per_service, limit=limit)

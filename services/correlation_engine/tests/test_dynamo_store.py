@@ -157,6 +157,7 @@ def test_dynamo_fetch_events_paginates_per_service() -> None:
             "KeyConditionExpression": "#svc = :svc AND sk BETWEEN :start_sk AND :end_sk",
             "ExpressionAttributeNames": {"#svc": "service"},
             "ExpressionAttributeValues": ANY,
+            "ScanIndexForward": False,
         },
     )
     # Page 2 for checkout-service
@@ -183,6 +184,7 @@ def test_dynamo_fetch_events_paginates_per_service() -> None:
             "KeyConditionExpression": "#svc = :svc AND sk BETWEEN :start_sk AND :end_sk",
             "ExpressionAttributeNames": {"#svc": "service"},
             "ExpressionAttributeValues": ANY,
+            "ScanIndexForward": False,
             "ExclusiveStartKey": {"service": {"S": "checkout-service"}, "sk": {"S": f"{ts2}#1"}},
         },
     )
@@ -304,3 +306,120 @@ def test_provider_selects_dynamo_store_from_env(monkeypatch: pytest.MonkeyPatch)
         assert get_store() is store
     finally:
         reset_store_cache()
+
+
+def _make_dynamo_item(service: str, ts: datetime, idx: int) -> dict[str, dict[str, str]]:
+    ts_str = ts.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return {
+        "service": {"S": service},
+        "sk": {"S": f"{ts_str}#{idx}"},
+        "ts": {"S": ts_str},
+        "event_type": {"S": "log"},
+        "payload": {"M": {}},
+        "incident_ids": {"L": []},
+        "expires_at": {"N": "1800000000"},
+    }
+
+
+def test_dynamo_noisy_service_survives_fetch_window_and_fetch_events() -> None:
+    from src.store.dynamo import DynamoEventStore
+
+    client = boto3.client("dynamodb", region_name="us-east-1")
+    stubber = Stubber(client)
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+
+    # 3,000 noisy items (newest at i=0) + 5 + 5 quiet items
+    noisy_items = [
+        _make_dynamo_item("aaa-noisy", now - timedelta(milliseconds=i), i)
+        for i in range(3_000)
+    ]
+    quiet_1 = [
+        _make_dynamo_item("zzz-quiet-1", now - timedelta(minutes=5, seconds=i), i)
+        for i in range(5)
+    ]
+    quiet_2 = [
+        _make_dynamo_item("zzz-quiet-2", now - timedelta(minutes=6, seconds=i), i)
+        for i in range(5)
+    ]
+
+    # fetch_window: page 1 has 2,000 noisy items; page 2 has remaining 1,000 noisy + 5 + 5 quiet
+    stubber.add_response(
+        "scan",
+        {
+            "Items": noisy_items[:2_000],
+            "LastEvaluatedKey": {"service": {"S": "aaa-noisy"}, "sk": noisy_items[1_999]["sk"]},
+        },
+        {
+            "TableName": "perimeter-events",
+            "FilterExpression": "ts BETWEEN :start_ts AND :end_ts",
+            "ExpressionAttributeValues": ANY,
+        },
+    )
+    stubber.add_response(
+        "scan",
+        {"Items": noisy_items[2_000:] + quiet_1 + quiet_2},
+        {
+            "TableName": "perimeter-events",
+            "FilterExpression": "ts BETWEEN :start_ts AND :end_ts",
+            "ExpressionAttributeValues": ANY,
+            "ExclusiveStartKey": {"service": {"S": "aaa-noisy"}, "sk": noisy_items[1_999]["sk"]},
+        },
+    )
+
+    # fetch_events: queries newest-first (ScanIndexForward=False) and caps noisy service at 500
+    stubber.add_response(
+        "query",
+        {
+            "Items": noisy_items[:500],
+            "LastEvaluatedKey": {"service": {"S": "aaa-noisy"}, "sk": noisy_items[499]["sk"]},
+        },
+        {
+            "TableName": "perimeter-events",
+            "KeyConditionExpression": "#svc = :svc AND sk BETWEEN :start_sk AND :end_sk",
+            "ExpressionAttributeNames": {"#svc": "service"},
+            "ExpressionAttributeValues": ANY,
+            "ScanIndexForward": False,
+        },
+    )
+    stubber.add_response(
+        "query",
+        {"Items": quiet_1},
+        {
+            "TableName": "perimeter-events",
+            "KeyConditionExpression": "#svc = :svc AND sk BETWEEN :start_sk AND :end_sk",
+            "ExpressionAttributeNames": {"#svc": "service"},
+            "ExpressionAttributeValues": ANY,
+            "ScanIndexForward": False,
+        },
+    )
+    stubber.add_response(
+        "query",
+        {"Items": quiet_2},
+        {
+            "TableName": "perimeter-events",
+            "KeyConditionExpression": "#svc = :svc AND sk BETWEEN :start_sk AND :end_sk",
+            "ExpressionAttributeNames": {"#svc": "service"},
+            "ExpressionAttributeValues": ANY,
+            "ScanIndexForward": False,
+        },
+    )
+
+    store = DynamoEventStore(table_name="perimeter-events", client=client)
+    with stubber:
+        window_events = store.fetch_window(window_minutes=15, end_time=now)
+        fetched_events = store.fetch_events(
+            ["aaa-noisy", "zzz-quiet-1", "zzz-quiet-2"], window_minutes=15, end_time=now
+        )
+
+    for result in (window_events, fetched_events):
+        by_svc: dict[str, list[EventRecord]] = {}
+        for ev in result:
+            by_svc.setdefault(ev.service, []).append(ev)
+        assert len(result) == 510
+        assert len(by_svc["aaa-noisy"]) == 500
+        assert len(by_svc["zzz-quiet-1"]) == 5
+        assert len(by_svc["zzz-quiet-2"]) == 5
+        assert by_svc["aaa-noisy"][0].ts == now
+        assert by_svc["aaa-noisy"][-1].ts == now - timedelta(milliseconds=499)
+
+    stubber.assert_no_pending_responses()
