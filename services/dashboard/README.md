@@ -4,6 +4,8 @@ React + Vite + TypeScript shell. Everyone's views plug into this app (Sriram own
 
 **Status:** login, session handling, role-guarded routes and the typed API client are built and tested (8 tests). `AdminHome` and `TeamHome` are placeholders; the incident list, blast-radius view, claims with evidence, leave management and directory screens are not built yet. The BFF has no edit-and-finalize endpoint yet. Screens are specified in [docs/wireframes](../../docs/wireframes/README.md).
 
+**Look:** the public site (`/`, `/product`, `/architecture`, `/security`, `/docs`, `/self-host`, `/open-source`) and the signed-in app follow the Perimeter design canvas: grid lines, black ink, one orange signal, Inter Tight with Geist Mono, and a light/dark toggle kept in `localStorage`. Shared tokens live in `src/site/site.css`; app-only rules in `src/styles.css`. The public pages are lazy-loaded so they stay out of the app bundle.
+
 ## Run
 
 ```bash

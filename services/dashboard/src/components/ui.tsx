@@ -17,13 +17,37 @@ export function PageHead({ kicker, title, lead, children }: Readonly<{ kicker?: 
   return (
     <header className="page-head">
       <div>
-        {kicker && <p className="kicker">{kicker}</p>}
-        <h1>{title}</h1>
+        {kicker && <p className="lab">{kicker}</p>}
+        <h1 className="display page-title">{title}</h1>
         {lead && <p className="lead">{lead}</p>}
       </div>
       {children}
     </header>
   );
+}
+
+/** A row of big numbers in ruled cells; a flagged cell is painted yellow. */
+export function StatStrip({ cells }: Readonly<{ cells: Array<{ label: string; value: ReactNode; flag?: boolean }> }>) {
+  return (
+    <dl className="stats" style={{ gridTemplateColumns: `repeat(${cells.length}, minmax(0, 1fr))` }}>
+      {cells.map((cell) => (
+        <div key={cell.label} className={cell.flag ? 'flag' : undefined}>
+          <dt className="lab">{cell.label}</dt>
+          <dd className="display">{cell.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** "4 min ago", "3 h ago", "2 d ago". */
+export function ago(iso: string, now = Date.now()): string {
+  const seconds = Math.max(0, (now - new Date(iso).getTime()) / 1000);
+  if (Number.isNaN(seconds)) return '—';
+  if (seconds < 60) return 'just now';
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+  return `${Math.floor(seconds / 86400)} d ago`;
 }
 
 export function Avatar({ name }: Readonly<{ name: string }>) {

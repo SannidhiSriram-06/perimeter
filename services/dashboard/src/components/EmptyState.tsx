@@ -6,15 +6,15 @@ function QuietTowers() {
   return (
     <svg className="art" viewBox="0 0 900 200" aria-hidden="true">
       <g filter="url(#rough)">
-        <g fill="none" stroke="#B8380F" strokeWidth="1.8">
+        <g fill="none" stroke="var(--signal)" strokeWidth="1.8">
           <path d="M330 190 A120 120 0 0 1 570 190" />
           <path d="M300 190 A150 150 0 0 1 600 190" strokeDasharray="3 7" />
         </g>
         {towers.map(([x, y]) => (
           <use key={x} href="#tower" width="120" height="320" transform={`translate(${x} ${y}) scale(0.38)`} />
         ))}
-        <rect x="0" y="191" width="900" height="9" fill="#FBF9F3" />
-        <path d="M60 190 H840" stroke="#1B1A17" strokeWidth="2.4" />
+        <rect x="0" y="191" width="900" height="9" fill="var(--page)" />
+        <path d="M60 190 H840" stroke="var(--ink)" strokeWidth="2.4" />
       </g>
     </svg>
   );

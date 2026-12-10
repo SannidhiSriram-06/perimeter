@@ -30,7 +30,7 @@ export default function EvaluationPage() {
   return (
     <section>
       <PageHead
-        kicker="measured, in a controlled test bed"
+        kicker="ADMIN / EVALUATION"
         title="Evaluation Results & Accuracy Benchmark"
         lead="Accuracy metrics and fault injection benchmarks for Perimeter blast-radius correlation."
       />

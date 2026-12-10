@@ -52,7 +52,7 @@ export default function TeamPage() {
   return (
     <div>
       <PageHead
-        kicker="what is yours right now"
+        kicker="TEAM / MY INCIDENTS"
         title={teams[0]?.name ?? 'Team'}
         lead="Your team's owned services, incidents and automated drafts."
       />

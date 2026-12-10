@@ -9,6 +9,11 @@ const LABELS = {
   none: { tone: 'pending', label: 'No draft' },
 } as const;
 
+/** What the validator made of the draft, regardless of whether it has been signed off. */
+export function draftState(incident: Incident): { tone: Tone; label: string } {
+  return LABELS[parseIncidentDetails(incident).status];
+}
+
 /** Where an incident's report stands, for status marks and filters. */
 export function reportState(incident: Incident): { tone: Tone; label: string } {
   if (isFinal(incident)) return { tone: 'ink', label: 'Finalized' };

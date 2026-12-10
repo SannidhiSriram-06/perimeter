@@ -11,7 +11,7 @@ const AREAS = [
 export default function AdminHome() {
   return (
     <section>
-      <PageHead title="Admin" lead="Perimeter system status, incident triage, and administrative controls." />
+      <PageHead kicker="ADMIN / OVERVIEW" title="Admin" lead="Perimeter system status, incident triage, and administrative controls." />
 
       <nav aria-label="Admin Navigation" className="actions">
         {AREAS.map(([to, label]) => (
