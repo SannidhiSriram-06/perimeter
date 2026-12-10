@@ -38,7 +38,7 @@ export default function ReviewPage() {
         <>
           <h1>{incident.title}</h1>
           <MockDataWarning source={incident.telemetry_source} />
-          <p className="note">your edits live beside the original draft. the original is never overwritten.</p>
+          <p className="note">Your edits live beside the original draft. The original is never overwritten.</p>
           {/* The save response does not repeat every list field (such as telemetry_source), so merge it. */}
           <EditDraftPanel incident={incident} onSaved={(saved) => setIncident({ ...incident, ...saved })} />
         </>

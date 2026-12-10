@@ -1,29 +1,44 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { fetchIncidents, parseIncidentDetails, type Incident, type ParsedIncidentDetails } from '../../api/incidents';
-import { TowerRow } from '../../components/art';
+import BlastQuadrant from '../../components/BlastQuadrant';
 import { isFinal, reportState } from '../../components/reportState';
 import { MockDataWarning, PostmortemList, Status, teamName, UncheckedNote, useTeams } from '../../components/ui';
 
-function BlastRadius({ services, details }: Readonly<{ services: string[]; details: ParsedIncidentDetails }>) {
+function BlastRadius({ incident, details }: Readonly<{ incident: Incident; details: ParsedIncidentDetails }>) {
+  const services = incident.blast_radius;
   const path = details.hypothesis?.cascade_path ?? [];
   const root = details.hypothesis?.root_cause_service;
-  // Services on the suggested cascade come first so the arrows read left to right.
+  // Services on the suggested cascade come first so the list reads from the root cause outwards.
   const ordered = [...new Set([...path.filter((s) => services.includes(s)), ...services])];
   return (
-    <section className="card">
-      <div className="card-head">
-        <h2>{`Blast radius (${services.length} services)`}</h2>
-        <p>Everything connected to the alert</p>
-      </div>
+    <section className="card panel">
+      <h2 className="lab" style={{ marginBottom: 16 }}>{`Blast radius · ${services.length} services`}</h2>
       {ordered.length > 0 ? (
-        <TowerRow
-          towers={ordered.map((name) => ({ name, note: name === root ? 'suspected root cause' : undefined }))}
-          path={path}
-          flame={root}
-          label={`Services in the blast radius: ${ordered.join(', ')}`}
-        />
+        <>
+          <BlastQuadrant services={ordered} origin={incident.alert_service_id} root={root} path={path} />
+          <ul className="chips" aria-label="Services in the blast radius" style={{ marginTop: 20 }}>
+            {ordered.map((name) => (
+              <li key={name}><span className={name === root ? 'chip sg' : 'chip'}>{name}</span></li>
+            ))}
+          </ul>
+        </>
       ) : <p>No blast radius recorded.</p>}
+    </section>
+  );
+}
+
+function ValidatorSummary({ details }: Readonly<{ details: ParsedIncidentDetails }>) {
+  const confirmed = details.claims.filter((claim) => claim.supported).length;
+  return (
+    <section className="card">
+      <h2 className="lab" style={{ marginBottom: 8 }}>Validator summary</h2>
+      <div className="rows">
+        <div><b>Claims checked</b><span>{details.claims.length}</span></div>
+        <div><b>Confirmed</b><span>{confirmed}</span></div>
+        <div><b>Not confirmed</b><span>{details.claims.length - confirmed}</span></div>
+        <div><b>Draft rules</b><span>{details.issues.length === 0 ? 'No warnings' : `${details.issues.length} warning${details.issues.length === 1 ? '' : 's'}`}</span></div>
+      </div>
     </section>
   );
 }
@@ -142,11 +157,13 @@ function Paged({ pages = [] }: Readonly<{ pages?: Incident['pages'] }>) {
   );
 }
 
-function Rail({ incident }: Readonly<{ incident: Incident }>) {
+function Rail({ incident, details }: Readonly<{ incident: Incident; details: ParsedIncidentDetails }>) {
   const teams = useTeams();
   const when = (value: string) => new Date(value).toLocaleString();
   return (
     <aside className="side stack">
+      <BlastRadius incident={incident} details={details} />
+      {details.status !== 'none' && <ValidatorSummary details={details} />}
       <section className="card">
         <h2 className="eyebrow">Details</h2>
         <dl>
@@ -178,11 +195,14 @@ function IncidentContent({ incident }: Readonly<{ incident: Incident }>) {
     <>
       <header className="page-head">
         <div>
-          <h1>{incident.title}</h1>
+          <p className="lab">
+            <Link to="/admin/incidents">Incidents</Link> &nbsp;/&nbsp; {incident.id}
+          </p>
+          <h1 className="display page-title">{incident.title}</h1>
           <p className="meta">
             <Status tone={state.tone}>{state.label}</Status>
-            <span>Created {new Date(incident.created_at).toLocaleString()}</span>
-            <span>Origin: {incident.service_name ?? incident.alert_service_id ?? 'unknown'}</span>
+            <span className="lab">Origin: {incident.service_name ?? incident.alert_service_id ?? 'unknown'}</span>
+            <span className="lab">Created {new Date(incident.created_at).toLocaleString()}</span>
           </p>
         </div>
         <div aria-label="Incident actions" data-testid="incident-actions-slot">
@@ -204,7 +224,6 @@ function IncidentContent({ incident }: Readonly<{ incident: Incident }>) {
 
       <div className="columns">
         <div className="main stack">
-          <BlastRadius services={incident.blast_radius} details={details} />
           {details.status === 'none' ? (
             <p className="dashed">No draft is available for this incident.</p>
           ) : (
@@ -215,7 +234,7 @@ function IncidentContent({ incident }: Readonly<{ incident: Incident }>) {
             </>
           )}
         </div>
-        <Rail incident={incident} />
+        <Rail incident={incident} details={details} />
       </div>
     </>
   );
@@ -247,7 +266,7 @@ export default function IncidentDetail() {
 
   return (
     <section>
-      <p className="crumb"><Link to="/admin/incidents">← Back to incidents</Link></p>
+      {state !== 'ready' && <p className="crumb"><Link to="/admin/incidents">← Back to incidents</Link></p>}
       {state === 'loading' && <p role="status">Loading incident…</p>}
       {state === 'error' && <p className="error" role="alert">Could not load the incident.</p>}
       {state === 'missing' && <p>Incident not found.</p>}

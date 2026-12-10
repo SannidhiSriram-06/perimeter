@@ -51,7 +51,7 @@ export default function IncidentQueue({
           </button>
         );
       })}
-      <p className="note">only incidents on services your team owns appear here.</p>
+      <p className="note">Only incidents on services your team owns appear here.</p>
     </section>
   );
 }

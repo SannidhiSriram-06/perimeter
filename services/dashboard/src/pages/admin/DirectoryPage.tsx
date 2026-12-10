@@ -9,7 +9,7 @@ import {
   type Team,
   type TeamMember,
 } from '../../api/directory';
-import { Avatar, PageHead } from '../../components/ui';
+import { Avatar, PageHead, StatStrip } from '../../components/ui';
 
 const SENIORITY_LEVELS: Seniority[] = ['junior', 'mid', 'senior', 'lead'];
 
@@ -40,8 +40,8 @@ function MembersTable({
   }
 
   return (
-    <div className="card flush scroll">
-      <table style={{ minWidth: 860 }}>
+    <div className="frame scroll">
+      <table className="tbl" style={{ minWidth: 860 }}>
         <thead>
           <tr>
             <th>Member</th>
@@ -271,7 +271,7 @@ export default function DirectoryPage() {
   if (loading) {
     return (
       <section>
-        <PageHead title="Team Directory & Leave Management" />
+        <PageHead title="Team directory" />
         <p>Loading teams and directory...</p>
       </section>
     );
@@ -282,8 +282,8 @@ export default function DirectoryPage() {
   return (
     <section>
       <PageHead
-        kicker="who is here, and who is away"
-        title="Team Directory & Leave Management"
+        kicker="ADMIN / TEAM DIRECTORY"
+        title="Team directory"
         lead="Manage team member assignments, toggle on-call availability, and mark scheduled leaves."
       />
 
@@ -321,6 +321,16 @@ export default function DirectoryPage() {
         onRequestLeaveToggle={requestLeaveToggle}
         onStartEditing={startEditing}
       />
+
+      {!membersLoading && members.length > 0 && (
+        <StatStrip
+          cells={[
+            { label: 'ON CALL NOW', value: members.filter((m) => !m.is_on_leave && m.on_call_status).length },
+            { label: 'AVAILABLE', value: members.filter((m) => !m.is_on_leave).length },
+            { label: 'ON LEAVE', value: members.filter((m) => m.is_on_leave).length },
+          ]}
+        />
+      )}
 
       {/* Confirmation Modal Before Marking Someone On Leave */}
       {leaveConfirmMember && (

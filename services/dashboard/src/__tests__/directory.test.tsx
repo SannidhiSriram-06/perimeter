@@ -65,7 +65,7 @@ it('loads and displays teams and members without displaying Telegram chat IDs', 
   );
 
   // Check title
-  expect(screen.getByText('Team Directory & Leave Management')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Team directory' })).toBeInTheDocument();
 
   // Wait for teams and members to render
   await waitFor(() => {

@@ -39,7 +39,7 @@ export default function ServicesPage() {
 
   return (
     <section>
-      <PageHead kicker="your system, drawn by tier" title="Services" lead="Taller towers are higher tier." />
+      <PageHead kicker="WORKSPACE / SERVICES" title="Services" lead="Taller towers are higher tier." />
       {!data && !error && <output className="line">Loading services…</output>}
       {error && <p className="error" role="alert">Could not load services.</p>}
       {data?.services.length === 0 && <p className="dashed">No services to show.</p>}
